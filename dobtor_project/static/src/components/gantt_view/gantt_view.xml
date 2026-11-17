@@ -307,7 +307,7 @@
                                      t-att-src="groupAvatarUrl"
                                      class="o_gantt_user_avatar o_gantt_group_avatar"
                                      loading="lazy"/>
-                                <span class="o_gantt_group_name" t-esc="row.name"/>
+                                <span class="o_gantt_group_name" t-att-title="row.name" t-esc="row.name"/>
                                 <span class="o_gantt_group_count" t-esc="row.records?.length || 0"/>
                                 <!-- Project progress indicator -->
                                 <span class="o_gantt_group_progress_bar" t-if="getGroupProgress(row) > 0">

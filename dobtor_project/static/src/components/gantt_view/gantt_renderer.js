@@ -2471,11 +2471,32 @@ export class GanttRenderer extends Component {
         const dur = cellsDeltaToDuration(cellsDelta, this.props.scale);
         const clickDate = (this._extendedTimeStart || this.props.model.data.timeStart).plus(dur);
 
-        // Find which row was clicked to determine the group
-        const row = ev.target.closest(".o_gantt_timeline_row");
         const defaults = {};
         const dateStartField = this.props.archInfo.dateStart || "date_start";
         defaults[`default_${dateStartField}`] = clickDate.setZone("utc").toFormat("yyyy-MM-dd HH:mm:ss");
+
+        // The clicked row decides where the new task goes: a project row → that
+        // project; a summary row → a child of it; a leaf row → its sibling.
+        const rowEl = ev.target.closest(".o_gantt_timeline_row");
+        const rowId = rowEl ? Number(rowEl.dataset.rowId) : NaN;
+        if (rowEl && !Number.isNaN(rowId)) {
+            const groupField = this.props.archInfo.mainGroupIdName || "project_id";
+            const parentField = this.props.archInfo.parentId || "parent_id";
+            const m2o = (v) => Array.isArray(v) ? v[0] : (v || false);
+            if (rowEl.classList.contains("o_gantt_group_row")) {
+                if (rowId) defaults[`default_${groupField}`] = rowId;
+            } else {
+                const record = this.props.model.getRecord(rowId);
+                if (record) {
+                    const projectId = m2o(record[groupField]);
+                    if (projectId) defaults[`default_${groupField}`] = projectId;
+                    if (!record._isMilestoneRecord) {
+                        const parentId = record._hasChildren ? record.id : m2o(record[parentField]);
+                        if (parentId) defaults[`default_${parentField}`] = parentId;
+                    }
+                }
+            }
+        }
 
         if (this.props.onAddTask) {
             this.props.onAddTask(defaults);
@@ -3092,6 +3113,15 @@ export class GanttRenderer extends Component {
     }
 
     getGroupDateRange(group) {
+        // A scheduled project shows its schedule window (schedule_start /
+        // schedule_end, set by 自動排程 or the planning→scheduled switch); the
+        // native date range is only the fallback.
+        if (group._scheduleStart) {
+            const fmt = (dt) => dt ? this._zoned(dt).toFormat("M/d") : "";
+            const s = fmt(group._scheduleStart);
+            const e = fmt(group._scheduleEnd);
+            return e ? `${s} - ${e}` : s;
+        }
         const start = group._projectDateStart;
         const end = group._projectDateEnd;
         if (!start && !end) return "";

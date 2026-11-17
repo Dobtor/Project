@@ -203,10 +203,12 @@ export class GanttModel extends Model {
                 this._loadGroupAvatars(),
                 this._loadCalendarInfo(),
                 this._loadMilestones(),
+                this._loadWbsCodes(context),
             ]);
             const labels = [
                 _t("前置關聯"), _t("資源列"), _t("任務資訊"),
                 _t("Ghost 列"), _t("群組頭像"), _t("工作行事曆"), _t("里程碑"),
+                _t("WBS 編號"),
             ];
             this._computeMilestonePositions();
             this._expandTimeRange(this.data.milestones);
@@ -975,6 +977,17 @@ export class GanttModel extends Model {
                 root._wbsNumber = `${idx + 1}`;
                 computeTreeProps(root.id, 1, root._wbsNumber);
             });
+            // The WBS code is a property of the task's place in the WHOLE
+            // project outline, not of the rows a filter happens to show: use
+            // the codes computed from every task of the project when we have
+            // them (the local numbering above is only the fallback).
+            const wbs = this.data.wbsCodes;
+            if (wbs && wbs.size) {
+                for (const r of group.records) {
+                    const code = wbs.get(r.id);
+                    if (code) r._wbsNumber = code;
+                }
+            }
 
             // Compute summary dates from descendants (bottom-up)
             this._computeGroupSummaryDates(group);
@@ -1219,6 +1232,72 @@ export class GanttModel extends Model {
         }
         // Default: "seq" — sort by sorting_seq field
         return (a, b) => (a[sortField] || 0) - (b[sortField] || 0);
+    }
+
+    // -------------------------------------------------------------------------
+    // WBS codes (independent of the active filter)
+    // -------------------------------------------------------------------------
+
+    /**
+     * Number the WHOLE outline of every loaded project — finished and filtered
+     * out tasks included — by sorting_seq, so a task keeps its WBS code whatever
+     * the search filter hides (the default "open tasks" filter used to
+     * renumber everything after the first done task). One light read: ids,
+     * parents and sequence only.
+     */
+    /**
+     * Re-number after an outline change made locally (reorder, indent, new
+     * row) — the cached codes describe the previous outline. Fire-and-forget:
+     * the rows already show the local numbering meanwhile.
+     */
+    async _refreshWbsCodes() {
+        try {
+            await this._loadWbsCodes(this._lastLoadProps?.context || {});
+            this._buildTree();
+            this.notify();
+        } catch (error) {
+            console.warn("Failed to refresh WBS codes:", error);
+        }
+    }
+
+    async _loadWbsCodes(context = {}) {
+        const groupField = this.archInfo.mainGroupIdName || "project_id";
+        const parentField = this.archInfo.parentId || "parent_id";
+        const sortField = this.archInfo.sortingSeq || "sorting_seq";
+        const projectIds = [...new Set(this.data.groups.map(g => g.id).filter(Boolean))];
+        this.data.wbsCodes = new Map();
+        if (!projectIds.length || groupField !== "project_id") return;
+        const rows = await this.orm.searchRead(
+            this.resModel,
+            [[groupField, "in", projectIds]],
+            [groupField, parentField, sortField],
+            { limit: 10000, context: { ...context, active_test: true } }
+        );
+        const m2o = (v) => Array.isArray(v) ? v[0] : (v || 0);
+        const ids = new Set(rows.map(r => r.id));
+        const children = new Map();
+        for (const r of rows) {
+            const parent = m2o(r[parentField]);
+            // A task whose parent is in another project starts its own branch.
+            const key = ids.has(parent) ? parent : `root_${m2o(r[groupField])}`;
+            if (!children.has(key)) children.set(key, []);
+            children.get(key).push(r);
+        }
+        const bySeq = (a, b) => ((a[sortField] || 0) - (b[sortField] || 0)) || (a.id - b.id);
+        const codes = new Map();
+        const walk = (key, prefix, depth) => {
+            if (depth > 50) return;
+            const list = (children.get(key) || []).sort(bySeq);
+            list.forEach((r, idx) => {
+                const code = prefix ? `${prefix}.${idx + 1}` : `${idx + 1}`;
+                codes.set(r.id, code);
+                walk(r.id, code, depth + 1);
+            });
+        };
+        for (const pid of projectIds) {
+            walk(`root_${pid}`, "", 0);
+        }
+        this.data.wbsCodes = codes;
     }
 
     // -------------------------------------------------------------------------
@@ -2228,6 +2307,7 @@ export class GanttModel extends Model {
 
         this._buildTree();
         await this._supplementPredecessors([newId]);
+        this._refreshWbsCodes();
         // Recompute parent summaries (new task may extend parent's range)
         for (const group of this.data.groups) {
             this._computeGroupSummaryDates(group);
@@ -3968,6 +4048,7 @@ export class GanttModel extends Model {
         });
         if (changed) {
             this._pushUndoState({ type: "tree", before, after });
+            this._refreshWbsCodes();
         }
     }
 

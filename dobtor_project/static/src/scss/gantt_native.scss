@@ -261,6 +261,13 @@
     font-size: 15px;
     font-weight: 600;
     color: var(--gantt-label-primary);
+    // One line, ellipsis: a long project name used to wrap and spill over the
+    // rows below it (the row height is fixed). The full name is in the title.
+    flex: 0 1 auto;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .o_gantt_group_count {
