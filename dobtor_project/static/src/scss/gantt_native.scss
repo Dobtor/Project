@@ -3864,6 +3864,21 @@ button.o_gantt_tb_dropdown_item {
     background: var(--gantt-accent-blue, #007AFF); color: #fff; border-radius: 4px;
     font-size: 11px; padding: 0 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
+.o_gantt_resview_header {
+    position: sticky; top: 0; z-index: 3;
+    min-height: 24px;
+    background: var(--gantt-bg-secondary, #f5f5f7);
+    .o_gantt_resview_track { min-height: 24px; }
+}
+.o_gantt_resview_tick {
+    position: absolute; top: 0; bottom: 0;
+    font-size: 10px; line-height: 24px; text-align: center;
+    color: var(--gantt-label-tertiary, #8e8e93);
+    border-left: 1px solid var(--gantt-separator, #d2d2d7);
+    overflow: visible; white-space: nowrap;
+}
+.o_gantt_resview_tick_month { color: var(--gantt-label-primary, #1d1d1f); font-weight: 600; text-align: left; padding-left: 2px; }
+.o_gantt_resview_tick_off { background: var(--gantt-fill-quaternary, rgba(0, 0, 0, 0.03)); }
 .o_gantt_resview_overload {
     position: absolute; top: 0; bottom: 0;
     background: rgba(var(--gantt-accent-red-rgb, 255, 59, 48), 0.18);
@@ -3886,6 +3901,38 @@ button.o_gantt_tb_dropdown_item {
 .o_gantt_cal_daynum { font-weight: 600; margin-bottom: 2px; }
 .o_gantt_cal_task { background: var(--gantt-accent-blue, #007AFF); color: #fff; border-radius: 3px; padding: 1px 4px; margin-bottom: 2px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .o_gantt_cal_more { color: var(--gantt-label-tertiary, #8e8e93); }
+.o_gantt_cal_head { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--gantt-space-sm, 8px); }
+.o_gantt_cal_head .o_gantt_cal_title { margin-bottom: 0; }
+.o_gantt_cal_nav { display: flex; align-items: center; gap: 2px; }
+.o_gantt_cal_weekdays { border-bottom: none; }
+// One week = one grid: day cells fill every row (rows: day number, 4 bar
+// lanes, "+N"), bars sit on top spanning the days they cover.
+.o_gantt_cal_week {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    grid-template-rows: 22px repeat(4, 20px) minmax(18px, auto);
+    border: 1px solid var(--gantt-separator, #d2d2d7);
+    border-top: none;
+    background: var(--gantt-bg-primary, #fff);
+
+    .o_gantt_cal_cell {
+        grid-row: 1 / -1;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        border-right: 1px solid var(--gantt-separator, #d2d2d7);
+        &:nth-child(7) { border-right: none; }
+    }
+    .o_gantt_cal_more { margin-top: auto; }
+}
+.o_gantt_cal_nonworking { background: var(--gantt-bg-tertiary, #fafafa); }
+.o_gantt_cal_today .o_gantt_cal_daynum { color: var(--gantt-accent-red, #FF3B30); }
+.o_gantt_cal_bar {
+    z-index: 1;
+    margin: 1px 3px;
+    font-size: 11px;
+    line-height: 16px;
+}
 
 /* Planning-mode calendar (relative T+N days) */
 .o_gantt_cal_planlabel {

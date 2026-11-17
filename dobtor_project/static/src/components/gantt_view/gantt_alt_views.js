@@ -38,6 +38,8 @@ export class GanttAltView extends Component {
         // Names for resource ids (res.users / resource.resource) resolved lazily,
         // because m2m fields (e.g. user_ids) only carry ids in the gantt records.
         this.resNames = useState({});
+        // Calendar: the month shown (ISO date of its 1st), null = default month.
+        this.cal = useState({ month: null });
         this._nameToken = 0;
         onWillStart(() => this._loadResourceNames());
         onWillUpdateProps(() => this._loadResourceNames());
@@ -169,6 +171,9 @@ export class GanttAltView extends Component {
     get resourceLanes() {
         const byRes = new Map();
         for (const rec of this.records) {
+            // A summary task's assignee is not extra load: its children carry
+            // the work, so counting it too doubles every lane.
+            if (rec._hasChildren) continue;
             for (const ref of this._resourceRefs(rec)) {
                 if (!byRes.has(ref.id)) byRes.set(ref.id, { id: ref.id, name: ref.name, tasks: [] });
                 byRes.get(ref.id).tasks.push(rec);
@@ -181,6 +186,39 @@ export class GanttAltView extends Component {
         }
         lanes.sort((a, b) => a.name.localeCompare(b.name));
         return lanes;
+    }
+
+    /**
+     * Date axis for the resource lanes: one tick per day at exactly the x the
+     * bars use (_xOf), a month marker on the 1st (and on the first tick).
+     */
+    get resourceTicks() {
+        const ticks = [];
+        const planning = !!this.props.model.isPlanningChart?.();
+        const n = Math.min(this.totalDays, 1000);
+        const wk = this.props.model.data?.calendarInfo?._workingWeekdays;
+        for (let d = 0; d < n; d++) {
+            const day = this.timeStart.plus({ days: d });
+            let label;
+            let month = false;
+            if (planning) {
+                label = String(d);
+            } else if (d === 0 || day.day === 1) {
+                label = day.toFormat("M/d");
+                month = true;
+            } else {
+                label = String(day.day);
+            }
+            ticks.push({
+                key: "t" + d,
+                left: d * this.dayWidth,
+                label,
+                month,
+                off: !planning && (wk && wk.size ? !wk.has(day.weekday) : day.weekday > 5),
+                title: planning ? `T+${d}` : day.toFormat("yyyy-MM-dd ccc"),
+            });
+        }
+        return ticks;
     }
 
     /** Time spans where 2+ of a resource's tasks overlap (capacity 1). */
@@ -210,26 +248,109 @@ export class GanttAltView extends Component {
 
     // --- calendar view ------------------------------------------------------
 
+    /** Default month: today's when the project runs through it, else its first. */
+    get _defaultCalendarMonth() {
+        const today = DateTime.now();
+        if (this.records.length && today >= this.timeStart && today <= this.timeEnd) {
+            return today.startOf("month");
+        }
+        return this.timeStart.startOf("month");
+    }
+
+    get calendarMonth() {
+        return this.cal.month
+            ? DateTime.fromISO(this.cal.month).startOf("month")
+            : this._defaultCalendarMonth;
+    }
+
+    calPrev() {
+        this.cal.month = this.calendarMonth.minus({ months: 1 }).toISODate();
+    }
+
+    calNext() {
+        this.cal.month = this.calendarMonth.plus({ months: 1 }).toISODate();
+    }
+
+    calToday() {
+        this.cal.month = DateTime.now().startOf("month").toISODate();
+    }
+
+    _isWorkingDay(day) {
+        const info = this.props.model.data?.calendarInfo;
+        if (!info) return true;
+        const wk = info._workingWeekdays;
+        if (wk && wk.size && !wk.has(day.weekday)) return false;
+        return !(info._leaveDays && info._leaveDays.has(day.toISODate()));
+    }
+
+    /**
+     * Month grid, one row per week. A task is drawn as ONE bar per week row
+     * spanning the days it covers (split around non-working days of the
+     * project calendar), instead of a copy of its name in every day cell.
+     */
     get calendarWeeks() {
-        const first = this.timeStart.startOf("month");
+        const MAX_LANES = 4;
+        const first = this.calendarMonth;
         const gridStart = first.minus({ days: (first.weekday % 7) });
+        const today = DateTime.now().toISODate();
+        // Summary tasks are the span of their children — drawing both doubles
+        // every week.
+        const recs = this.records.filter(r => !r._hasChildren);
         const weeks = [];
-        const recs = this.records;
         for (let w = 0; w < 6; w++) {
+            const weekStart = gridStart.plus({ days: w * 7 });
+            if (w > 0 && weekStart.month !== first.month && weekStart > first) break;
             const days = [];
             for (let d = 0; d < 7; d++) {
-                const day = gridStart.plus({ days: w * 7 + d });
-                const tasks = recs.filter(
-                    r => r._dateStart <= day.endOf("day") && r._dateEnd >= day.startOf("day"));
+                const day = weekStart.plus({ days: d });
                 days.push({
                     key: day.toISODate(),
+                    date: day,
                     label: day.day,
                     inMonth: day.month === first.month,
-                    tasks: tasks.slice(0, 4),
-                    more: Math.max(0, tasks.length - 4),
+                    isToday: day.toISODate() === today,
+                    working: this._isWorkingDay(day),
+                    more: 0,
                 });
             }
-            weeks.push({ key: `w${w}`, days });
+            const weekEnd = weekStart.plus({ days: 7 });
+            // Runs of consecutive covered working days, per task.
+            const runs = [];
+            for (const rec of recs) {
+                if (rec._dateEnd <= weekStart || rec._dateStart >= weekEnd) continue;
+                let run = null;
+                days.forEach((day, idx) => {
+                    const covers = rec._dateStart < day.date.endOf("day")
+                        && rec._dateEnd > day.date.startOf("day")
+                        && day.working;
+                    if (covers) {
+                        if (run) run.span++;
+                        else run = { rec, col: idx, span: 1 };
+                    } else if (run) {
+                        runs.push(run);
+                        run = null;
+                    }
+                });
+                if (run) runs.push(run);
+            }
+            runs.sort((a, b) => (a.col - b.col) || (b.span - a.span));
+            const laneEnd = [];
+            const segments = [];
+            for (const run of runs) {
+                let lane = laneEnd.findIndex(end => end <= run.col);
+                if (lane === -1) lane = laneEnd.length;
+                if (lane >= MAX_LANES) {
+                    for (let c = run.col; c < run.col + run.span; c++) days[c].more++;
+                    continue;
+                }
+                laneEnd[lane] = run.col + run.span;
+                segments.push({
+                    key: `${run.rec.id}_${run.col}`,
+                    rec: run.rec,
+                    style: `grid-column:${run.col + 1} / span ${run.span};grid-row:${lane + 2};`,
+                });
+            }
+            weeks.push({ key: `w${w}`, days, segments });
         }
         return weeks;
     }
@@ -238,7 +359,7 @@ export class GanttAltView extends Component {
         if (this.calendarIsPlanning) {
             return "規劃模式 — 相對日程（T0 = 專案起點）";
         }
-        return this.timeStart.toFormat("yyyy LLLL");
+        return this.calendarMonth.toFormat("yyyy LLLL");
     }
 
     /**
@@ -300,35 +421,48 @@ export class GanttAltView extends Component {
 
     // --- network / PERT view ------------------------------------------------
 
-    /** Nodes laid out in dependency layers (longest-path depth). */
+    /**
+     * Nodes laid out in dependency layers (longest-path depth).
+     *
+     * Summary tasks are left out: they are containers, not activities, and
+     * showed up as disconnected boxes. Tasks with no link at all go to a band
+     * BELOW the graph instead of crowding the first column, and each layer is
+     * ordered by its predecessors' positions (barycentre) to cut crossings.
+     */
     get networkLayout() {
-        const recs = this.records;
+        const recs = this.records.filter(r => !r._hasChildren);
         const preds = this.props.model.data?.predecessors || [];
         const idSet = new Set(recs.map(r => r.id));
-        // adjacency: parent_task_id -> [task_id]
         const succ = new Map();
+        const predsOf = new Map();
         const indeg = new Map();
         for (const r of recs) indeg.set(r.id, 0);
         const taskField = this.props.archInfo.predecessorTaskId || "task_id";
         const parentField = this.props.archInfo.predecessorParentTaskId || "parent_task_id";
         const edges = [];
+        const linked = new Set();
         for (const p of preds) {
             const from = Array.isArray(p[parentField]) ? p[parentField][0] : p[parentField];
             const to = Array.isArray(p[taskField]) ? p[taskField][0] : p[taskField];
             if (!idSet.has(from) || !idSet.has(to)) continue;
             if (!succ.has(from)) succ.set(from, []);
             succ.get(from).push(to);
+            if (!predsOf.has(to)) predsOf.set(to, []);
+            predsOf.get(to).push(from);
             indeg.set(to, (indeg.get(to) || 0) + 1);
             edges.push({ from, to });
+            linked.add(from);
+            linked.add(to);
         }
+        const connected = recs.filter(r => linked.has(r.id));
+        const isolated = recs.filter(r => !linked.has(r.id));
         // longest-path layering via Kahn's algorithm
         const layer = new Map();
         const queue = [];
-        for (const r of recs) {
+        for (const r of connected) {
             if ((indeg.get(r.id) || 0) === 0) { layer.set(r.id, 0); queue.push(r.id); }
         }
         const indegWork = new Map(indeg);
-        // Index pointer instead of Array.shift() (O(1) vs O(n) per dequeue).
         let head = 0;
         while (head < queue.length) {
             const cur = queue[head++];
@@ -338,28 +472,47 @@ export class GanttAltView extends Component {
                 if (indegWork.get(nxt) === 0) queue.push(nxt);
             }
         }
-        // assign positions per layer
         const NODE_W = 150, NODE_H = 56, GAP_X = 60, GAP_Y = 24;
         const byLayer = new Map();
-        for (const r of recs) {
+        for (const r of connected) {
             const l = layer.get(r.id) || 0;
             if (!byLayer.has(l)) byLayer.set(l, []);
             byLayer.get(l).push(r);
         }
         const pos = new Map();
+        const order = new Map();  // id -> index within its layer
         const nodes = [];
-        for (const [l, group] of [...byLayer.entries()].sort((a, b) => a[0] - b[0])) {
-            group.forEach((r, i) => {
-                const x = l * (NODE_W + GAP_X) + 20;
-                const y = i * (NODE_H + GAP_Y) + 20;
-                pos.set(r.id, { x, y });
-                nodes.push({
-                    id: r.id, name: this.recName(r), x, y, w: NODE_W, h: NODE_H,
-                    critical: !!r[this.props.archInfo.criticalPath],
-                    progress: Math.round(r._progress || 0),
-                });
+        const pushNode = (r, x, y) => {
+            pos.set(r.id, { x, y });
+            nodes.push({
+                id: r.id, name: this.recName(r), x, y, w: NODE_W, h: NODE_H,
+                critical: !!r[this.props.archInfo.criticalPath],
+                progress: Math.round(r._progress || 0),
             });
+        };
+        let maxRows = 0;
+        for (const [l, group] of [...byLayer.entries()].sort((a, b) => a[0] - b[0])) {
+            if (l > 0) {
+                const bary = (r) => {
+                    const ps = (predsOf.get(r.id) || []).filter(id => order.has(id));
+                    if (!ps.length) return Infinity;
+                    return ps.reduce((s, id) => s + order.get(id), 0) / ps.length;
+                };
+                group.sort((a, b) => bary(a) - bary(b));
+            }
+            group.forEach((r, i) => {
+                order.set(r.id, i);
+                pushNode(r, l * (NODE_W + GAP_X) + 20, i * (NODE_H + GAP_Y) + 20);
+            });
+            maxRows = Math.max(maxRows, group.length);
         }
+        // Unlinked tasks: a separate band under the graph, wrapped in rows.
+        const bandTop = (maxRows ? maxRows * (NODE_H + GAP_Y) + 20 : 0) + (connected.length ? 40 : 20);
+        const perRow = Math.max(4, byLayer.size);
+        isolated.forEach((r, i) => {
+            pushNode(r, (i % perRow) * (NODE_W + GAP_X) + 20,
+                bandTop + Math.floor(i / perRow) * (NODE_H + GAP_Y));
+        });
         const links = [];
         for (const e of edges) {
             const a = pos.get(e.from), b = pos.get(e.to);
@@ -371,6 +524,9 @@ export class GanttAltView extends Component {
         }
         const width = nodes.reduce((m, n) => Math.max(m, n.x + n.w), 200) + 40;
         const height = nodes.reduce((m, n) => Math.max(m, n.y + n.h), 200) + 40;
-        return { nodes, links, width, height };
+        return {
+            nodes, links, width, height,
+            isolatedTop: isolated.length && connected.length ? bandTop - 14 : null,
+        };
     }
 }

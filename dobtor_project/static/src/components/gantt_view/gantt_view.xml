@@ -1316,6 +1316,17 @@
             <t t-if="props.mode === 'resource'">
                 <div class="o_gantt_altview_body o_gantt_resview">
                     <div t-if="!resourceLanes.length" class="o_gantt_altview_empty">無資源指派資料</div>
+                    <!-- Date axis: ticks at the same x the bars use -->
+                    <div t-if="resourceLanes.length" class="o_gantt_resview_lane o_gantt_resview_header">
+                        <div class="o_gantt_resview_name">資源</div>
+                        <div class="o_gantt_resview_track" t-att-style="'width:' + timelineWidth + 'px;'">
+                            <t t-foreach="resourceTicks" t-as="tick" t-key="tick.key">
+                                <div t-att-class="'o_gantt_resview_tick' + (tick.month ? ' o_gantt_resview_tick_month' : '') + (tick.off ? ' o_gantt_resview_tick_off' : '')"
+                                     t-att-style="'left:' + tick.left + 'px;width:' + dayWidth + 'px;'"
+                                     t-att-title="tick.title" t-esc="tick.label"/>
+                            </t>
+                        </div>
+                    </div>
                     <t t-foreach="resourceLanes" t-as="lane" t-key="lane.id">
                         <div class="o_gantt_resview_lane">
                             <div class="o_gantt_resview_name" t-esc="lane.name"/>
@@ -1348,6 +1359,8 @@
                                 <path d="M0,0 L7,3 L0,6 Z" fill="#8e8e93"/>
                             </marker>
                         </defs>
+                        <text t-if="net.isolatedTop" x="20" t-att-y="net.isolatedTop"
+                              class="o_gantt_net_sub">未建立關聯的任務</text>
                         <t t-foreach="net.links" t-as="lk" t-key="lk_index">
                             <line t-att-x1="lk.x1" t-att-y1="lk.y1" t-att-x2="lk.x2" t-att-y2="lk.y2"
                                   stroke="#8e8e93" stroke-width="1.5" marker-end="url(#gantt_net_arrow)"/>
@@ -1370,7 +1383,20 @@
             <!-- Calendar view -->
             <t t-if="props.mode === 'calendar'">
                 <div class="o_gantt_altview_body o_gantt_calview">
-                    <div class="o_gantt_cal_title" t-esc="calendarTitle"/>
+                    <div class="o_gantt_cal_head">
+                        <div class="o_gantt_cal_title" t-esc="calendarTitle"/>
+                        <div class="o_gantt_cal_nav" t-if="!calendarIsPlanning">
+                            <button class="o_gantt_tb_btn" t-on-click="() => this.calPrev()" title="上個月">
+                                <i class="fa fa-chevron-left"/>
+                            </button>
+                            <button class="o_gantt_tb_btn o_gantt_tb_menu_btn" t-on-click="() => this.calToday()" title="本月">
+                                今天
+                            </button>
+                            <button class="o_gantt_tb_btn" t-on-click="() => this.calNext()" title="下個月">
+                                <i class="fa fa-chevron-right"/>
+                            </button>
+                        </div>
+                    </div>
                     <!-- Planning mode: relative T+N grid (native calendar can't show this) -->
                     <t t-if="calendarIsPlanning">
                         <div class="o_gantt_cal_grid o_gantt_cal_grid_planning">
@@ -1388,25 +1414,28 @@
                             </t>
                         </div>
                     </t>
-                    <!-- Real dates: month grid -->
+                    <!-- Real dates: month grid, one spanning bar per task per week -->
                     <t t-else="">
-                        <div class="o_gantt_cal_grid">
+                        <div class="o_gantt_cal_grid o_gantt_cal_weekdays">
                             <t t-foreach="weekdayLabels" t-as="wd" t-key="wd_index">
                                 <div class="o_gantt_cal_weekday" t-esc="wd"/>
                             </t>
-                            <t t-foreach="calendarWeeks" t-as="week" t-key="week.key">
+                        </div>
+                        <t t-foreach="calendarWeeks" t-as="week" t-key="week.key">
+                            <div class="o_gantt_cal_week">
                                 <t t-foreach="week.days" t-as="day" t-key="day.key">
-                                    <div t-att-class="'o_gantt_cal_cell' + (day.inMonth ? '' : ' o_gantt_cal_out')">
+                                    <div t-att-class="'o_gantt_cal_cell' + (day.inMonth ? '' : ' o_gantt_cal_out') + (day.working ? '' : ' o_gantt_cal_nonworking') + (day.isToday ? ' o_gantt_cal_today' : '')"
+                                         t-att-style="'grid-column:' + (day_index + 1) + ';'">
                                         <div class="o_gantt_cal_daynum" t-esc="day.label"/>
-                                        <t t-foreach="day.tasks" t-as="task" t-key="task.id">
-                                            <div class="o_gantt_cal_task" t-att-title="recName(task)"
-                                                 t-esc="recName(task)"/>
-                                        </t>
                                         <div t-if="day.more" class="o_gantt_cal_more" t-esc="'+' + day.more"/>
                                     </div>
                                 </t>
-                            </t>
-                        </div>
+                                <t t-foreach="week.segments" t-as="seg" t-key="seg.key">
+                                    <div class="o_gantt_cal_task o_gantt_cal_bar" t-att-style="seg.style"
+                                         t-att-title="recName(seg.rec)" t-esc="recName(seg.rec)"/>
+                                </t>
+                            </div>
+                        </t>
                     </t>
                 </div>
             </t>
