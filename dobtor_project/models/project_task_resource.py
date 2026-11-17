@@ -92,7 +92,7 @@ class ProjectTaskResourceLink(models.Model):
                 rec.project_id.name or "",
                 rec.task_id.name or "",
                 rec.resource_id.name or "",
-                rec.load_factor or ""
+                "{:.0f}%".format(rec.load_factor * 100) if rec.load_factor else ""
             )
 
     def write(self, vals):

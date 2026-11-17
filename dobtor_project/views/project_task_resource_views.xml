@@ -9,7 +9,7 @@
                 <list editable="bottom">
                     <field name="task_id"/>
                     <field name="resource_id"/>
-                    <field name="load_factor"/>
+                    <field name="load_factor" widget="percentage"/>
                     <field name="resource_type"/>
                     <field name="load_control"/>
                     <field name="date_start"/>
@@ -31,7 +31,7 @@
                             <group>
                                 <field name="task_id"/>
                                 <field name="resource_id"/>
-                                <field name="load_factor"/>
+                                <field name="load_factor" widget="percentage"/>
                             </group>
                             <group>
                                 <field name="resource_type"/>

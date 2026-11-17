@@ -126,7 +126,7 @@
                         <field name="task_resource_ids" nolabel="1">
                             <list editable="bottom">
                                 <field name="resource_id"/>
-                                <field name="load_factor" string="負載 %"/>
+                                <field name="load_factor" string="負載" widget="percentage"/>
                                 <field name="resource_type"/>
                                 <field name="load_control"/>
                             </list>
