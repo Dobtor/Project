@@ -2365,6 +2365,10 @@ export class GanttRenderer extends Component {
         // Summary/parent bar
         if (record._hasChildren) {
             classes.push("o_gantt_summary");
+        } else if (!record._isMilestoneRecord) {
+            // Leaf bar: its content is clipped by .o_gantt_bar_body so the bar
+            // itself can let the connector dots sit OUTSIDE its edges.
+            classes.push("o_gantt_bar_leaf");
         }
 
         // Schedule mode color classes

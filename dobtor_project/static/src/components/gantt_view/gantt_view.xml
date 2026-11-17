@@ -603,19 +603,23 @@
                                      t-on-click.stop="(ev) => this.onBarClick(row, ev)"
                                      t-on-dblclick.stop="() => this.onBarDblClick(row)">
                                     <t t-if="!row._hasChildren">
-                                        <!-- Progress bar fill + drag handle -->
-                                        <div class="o_gantt_bar_progress"
-                                             t-att-style="'width:' + Math.min(row._progress||0, 100) + '%;'"/>
+                                        <!-- Clipped content: the bar itself is overflow:visible so
+                                             the connector dots can sit outside its edges, clear of
+                                             the resize handles. -->
+                                        <div class="o_gantt_bar_body">
+                                            <div class="o_gantt_bar_progress"
+                                                 t-att-style="'width:' + Math.min(row._progress||0, 100) + '%;'"/>
+                                            <span class="o_gantt_bar_progress_text" t-if="row._progress > 0"
+                                                  t-esc="Math.round(row._progress) + '%'"/>
+                                            <t t-set="barAvatarUrl" t-value="getUserAvatarUrl(row)"/>
+                                            <img t-if="barAvatarUrl"
+                                                 t-att-src="barAvatarUrl"
+                                                 class="o_gantt_bar_avatar"
+                                                 loading="lazy"/>
+                                            <span class="o_gantt_bar_label" t-if="row._showLabel" t-esc="row.display_name"/>
+                                        </div>
                                         <div class="o_gantt_bar_progress_handle"
                                              t-att-style="'left:' + Math.min(row._progress||0, 100) + '%;'"/>
-                                        <span class="o_gantt_bar_progress_text" t-if="row._progress > 0"
-                                              t-esc="Math.round(row._progress) + '%'"/>
-                                        <t t-set="barAvatarUrl" t-value="getUserAvatarUrl(row)"/>
-                                        <img t-if="barAvatarUrl"
-                                             t-att-src="barAvatarUrl"
-                                             class="o_gantt_bar_avatar"
-                                             loading="lazy"/>
-                                        <span class="o_gantt_bar_label" t-if="row._showLabel" t-esc="row.display_name"/>
                                         <div class="o_gantt_bar_resize_handle o_gantt_bar_resize_left"/>
                                         <div class="o_gantt_bar_resize_handle o_gantt_bar_resize_right"/>
                                         <!-- Connector dots for arrow drawing -->

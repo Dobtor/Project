@@ -1752,6 +1752,41 @@
     }
 }
 
+// Leaf bars: the bar no longer clips — its content does (.o_gantt_bar_body).
+// That lets the connector dots sit OUTSIDE the bar, so on a short bar grabbing
+// the end resizes the task (instead of starting a link) and the progress handle
+// at 0% / 100% is not buried under a dot.
+.o_gantt_bar.o_gantt_bar_leaf {
+    overflow: visible;
+    padding: 0;
+
+    .o_gantt_connector {
+        &.o_gantt_connector_left {
+            left: -12px;
+        }
+
+        &.o_gantt_connector_right {
+            right: -12px;
+        }
+    }
+}
+
+.o_gantt_bar_body {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    padding: 0 var(--gantt-space-sm);
+    overflow: hidden;
+    border-radius: inherit;
+    white-space: nowrap;
+
+    .o_gantt_bar_label {
+        min-width: 0;
+        flex: 0 1 auto;
+    }
+}
+
 // Show connectors on bar hover
 .o_gantt_bar:hover .o_gantt_connector {
     opacity: 1;
