@@ -1,0 +1,339 @@
+# Translation of Odoo Server.
+# This file contains the translation of the following modules:
+# 	* dobtor_project
+#
+# Only the English source strings (exchange wizard, menus, technical labels)
+# are translated here; the rest of the module is authored in Traditional
+# Chinese. Regenerate the template with
+#   odoo-bin --i18n-export=dobtor_project.pot --modules=dobtor_project
+# and keep the "#:" references exactly as exported.
+msgid ""
+msgstr ""
+"Project-Id-Version: Odoo Server 18.0\n"
+"Report-Msgid-Bugs-To: \n"
+"Last-Translator: \n"
+"Language-Team: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: \n"
+"Language: zh_TW\n"
+"Plural-Forms: \n"
+
+#. module: dobtor_project
+#: model:ir.model.fields.selection,name:dobtor_project.selection__project_task_detail_plan__schedule_mode__auto
+msgid "Auto"
+msgstr "自動"
+
+#. module: dobtor_project
+#: model:ir.model.fields,field_description:dobtor_project.field_project_baseline_line__baseline_id
+msgid "Baseline"
+msgstr "基線"
+
+#. module: dobtor_project
+#: model_terms:ir.ui.view,arch_db:dobtor_project.view_project_exchange_form
+#: model_terms:ir.ui.view,arch_db:dobtor_project.view_project_exchange_import_form
+msgid "Close"
+msgstr "關閉"
+
+#. module: dobtor_project
+#: model:ir.model.fields,field_description:dobtor_project.field_project_exchange_import_line__converted_value
+msgid "Converted Value"
+msgstr "轉換後的值"
+
+#. module: dobtor_project
+#: model:ir.model.fields,field_description:dobtor_project.field_project_baseline__create_uid
+#: model:ir.model.fields,field_description:dobtor_project.field_project_baseline_line__create_uid
+#: model:ir.model.fields,field_description:dobtor_project.field_project_exchange__create_uid
+#: model:ir.model.fields,field_description:dobtor_project.field_project_exchange_import__create_uid
+#: model:ir.model.fields,field_description:dobtor_project.field_project_exchange_import_line__create_uid
+#: model:ir.model.fields,field_description:dobtor_project.field_project_task_detail_plan__create_uid
+#: model:ir.model.fields,field_description:dobtor_project.field_project_task_info__create_uid
+#: model:ir.model.fields,field_description:dobtor_project.field_project_task_predecessor__create_uid
+#: model:ir.model.fields,field_description:dobtor_project.field_project_task_resource_link__create_uid
+msgid "Created by"
+msgstr "建立者"
+
+#. module: dobtor_project
+#: model:ir.model.fields,field_description:dobtor_project.field_project_baseline__create_date
+#: model:ir.model.fields,field_description:dobtor_project.field_project_baseline_line__create_date
+#: model:ir.model.fields,field_description:dobtor_project.field_project_exchange__create_date
+#: model:ir.model.fields,field_description:dobtor_project.field_project_exchange_import__create_date
+#: model:ir.model.fields,field_description:dobtor_project.field_project_exchange_import_line__create_date
+#: model:ir.model.fields,field_description:dobtor_project.field_project_task_detail_plan__create_date
+#: model:ir.model.fields,field_description:dobtor_project.field_project_task_info__create_date
+#: model:ir.model.fields,field_description:dobtor_project.field_project_task_predecessor__create_date
+#: model:ir.model.fields,field_description:dobtor_project.field_project_task_resource_link__create_date
+msgid "Created on"
+msgstr "建立時間"
+
+#. module: dobtor_project
+#: model:ir.model.fields,field_description:dobtor_project.field_project_baseline__display_name
+#: model:ir.model.fields,field_description:dobtor_project.field_project_baseline_line__display_name
+#: model:ir.model.fields,field_description:dobtor_project.field_project_exchange__display_name
+#: model:ir.model.fields,field_description:dobtor_project.field_project_exchange_import__display_name
+#: model:ir.model.fields,field_description:dobtor_project.field_project_exchange_import_line__display_name
+#: model:ir.model.fields,field_description:dobtor_project.field_project_task_detail_plan__display_name
+#: model:ir.model.fields,field_description:dobtor_project.field_project_task_info__display_name
+#: model:ir.model.fields,field_description:dobtor_project.field_project_task_predecessor__display_name
+#: model:ir.model.fields,field_description:dobtor_project.field_project_task_resource_link__display_name
+msgid "Display Name"
+msgstr "顯示名稱"
+
+#. module: dobtor_project
+#: model:ir.model.fields,field_description:dobtor_project.field_project_exchange__file_save
+msgid "Download File"
+msgstr "下載檔案"
+
+#. module: dobtor_project
+#: model:ir.model.constraint,message:dobtor_project.constraint_project_task_resource_link_project_task_resource_link_uniq
+msgid "Duplicate Resource."
+msgstr "資源重複。"
+
+#. module: dobtor_project
+#: model:ir.model.fields,field_description:dobtor_project.field_project_exchange__errors
+#: model:ir.model.fields,field_description:dobtor_project.field_project_exchange_import__errors
+msgid "Errors"
+msgstr "錯誤"
+
+#. module: dobtor_project
+#: model_terms:ir.ui.view,arch_db:dobtor_project.view_project_exchange_form
+msgid "Export"
+msgstr "匯出"
+
+#. module: dobtor_project
+#: model:ir.actions.act_window,name:dobtor_project.action_project_exchange
+#: model:ir.ui.menu,name:dobtor_project.menu_project_exchange_export
+msgid "Export Project (XML)"
+msgstr "匯出專案（XML）"
+
+#. module: dobtor_project
+#: model:ir.ui.menu,name:dobtor_project.menu_project_exchange
+msgid "Export/Import"
+msgstr "匯出／匯入"
+
+#. module: dobtor_project
+#. odoo-python
+#: code:addons/dobtor_project/wizard/project_exchange.py:0
+msgid "Failed to parse XML: %s"
+msgstr "XML 解析失敗：%s"
+
+#. module: dobtor_project
+#: model:ir.model.fields,field_description:dobtor_project.field_project_exchange__name
+#: model:ir.model.fields,field_description:dobtor_project.field_project_exchange_import__name
+msgid "File Name"
+msgstr "檔案名稱"
+
+#. module: dobtor_project
+#: model:ir.model.fields.selection,name:dobtor_project.selection__ir_actions_act_window_view__view_mode__ganttaps
+#: model:ir.model.fields.selection,name:dobtor_project.selection__ir_ui_view__type__ganttaps
+msgid "Gantt APS"
+msgstr "甘特圖"
+
+#. module: dobtor_project
+#: model:ir.model,name:dobtor_project.model_report_dobtor_project_gantt_report
+msgid "Gantt Chart Report"
+msgstr "甘特圖報表"
+
+#. module: dobtor_project
+#: model:ir.model,name:dobtor_project.model_gantt_native_predecessor
+msgid "Gantt Native Predecessor"
+msgstr "甘特圖前置任務"
+
+#. module: dobtor_project
+#: model:ir.actions.report,name:dobtor_project.action_gantt_report
+msgid "Gantt Report"
+msgstr "甘特圖報表"
+
+#. module: dobtor_project
+#: model:ir.model.fields,field_description:dobtor_project.field_project_exchange_import_line__import_id
+#: model_terms:ir.ui.view,arch_db:dobtor_project.view_project_exchange_import_form
+msgid "Import"
+msgstr "匯入"
+
+#. module: dobtor_project
+#: model:ir.model,name:dobtor_project.model_project_exchange_import_line
+msgid "Import Preview Line"
+msgstr "匯入預覽明細"
+
+#. module: dobtor_project
+#: model:ir.actions.act_window,name:dobtor_project.action_project_exchange_import
+#: model:ir.ui.menu,name:dobtor_project.menu_project_exchange_import
+msgid "Import Project (XML)"
+msgstr "匯入專案（XML）"
+
+#. module: dobtor_project
+#: model:ir.model.fields,field_description:dobtor_project.field_project_baseline__write_uid
+#: model:ir.model.fields,field_description:dobtor_project.field_project_baseline_line__write_uid
+#: model:ir.model.fields,field_description:dobtor_project.field_project_exchange__write_uid
+#: model:ir.model.fields,field_description:dobtor_project.field_project_exchange_import__write_uid
+#: model:ir.model.fields,field_description:dobtor_project.field_project_exchange_import_line__write_uid
+#: model:ir.model.fields,field_description:dobtor_project.field_project_task_detail_plan__write_uid
+#: model:ir.model.fields,field_description:dobtor_project.field_project_task_info__write_uid
+#: model:ir.model.fields,field_description:dobtor_project.field_project_task_predecessor__write_uid
+#: model:ir.model.fields,field_description:dobtor_project.field_project_task_resource_link__write_uid
+msgid "Last Updated by"
+msgstr "最後更新者"
+
+#. module: dobtor_project
+#: model:ir.model.fields,field_description:dobtor_project.field_project_baseline__write_date
+#: model:ir.model.fields,field_description:dobtor_project.field_project_baseline_line__write_date
+#: model:ir.model.fields,field_description:dobtor_project.field_project_exchange__write_date
+#: model:ir.model.fields,field_description:dobtor_project.field_project_exchange_import__write_date
+#: model:ir.model.fields,field_description:dobtor_project.field_project_exchange_import_line__write_date
+#: model:ir.model.fields,field_description:dobtor_project.field_project_task_detail_plan__write_date
+#: model:ir.model.fields,field_description:dobtor_project.field_project_task_info__write_date
+#: model:ir.model.fields,field_description:dobtor_project.field_project_task_predecessor__write_date
+#: model:ir.model.fields,field_description:dobtor_project.field_project_task_resource_link__write_date
+msgid "Last Updated on"
+msgstr "最後更新時間"
+
+#. module: dobtor_project
+#: model:ir.model.fields.selection,name:dobtor_project.selection__project_task_detail_plan__schedule_mode__manual
+msgid "Manual"
+msgstr "手動"
+
+#. module: dobtor_project
+#: model:ir.model.constraint,message:dobtor_project.constraint_project_task_predecessor_project_task_link_uniq
+msgid "Must be unique."
+msgstr "不可重複。"
+
+#. module: dobtor_project
+#: model:ir.model.fields,field_description:dobtor_project.field_project_task_resource_link__name
+msgid "Name"
+msgstr "名稱"
+
+#. module: dobtor_project
+#. odoo-python
+#: code:addons/dobtor_project/wizard/project_exchange.py:0
+msgid "No Tasks section found in XML."
+msgstr "XML 中找不到 Tasks 區段。"
+
+#. module: dobtor_project
+#: model:ir.model.fields,field_description:dobtor_project.field_project_exchange_import_line__field_name
+msgid "Odoo Field"
+msgstr "Odoo 欄位"
+
+#. module: dobtor_project
+#: model_terms:ir.ui.view,arch_db:dobtor_project.view_project_exchange_import_form
+msgid "Parse & Preview"
+msgstr "解析並預覽"
+
+#. module: dobtor_project
+#. odoo-python
+#: code:addons/dobtor_project/wizard/project_exchange.py:0
+msgid "Please select a project."
+msgstr "請選擇專案。"
+
+#. module: dobtor_project
+#. odoo-python
+#: code:addons/dobtor_project/wizard/project_exchange.py:0
+msgid "Please upload an XML file."
+msgstr "請上傳 XML 檔案。"
+
+#. module: dobtor_project
+#: model_terms:ir.ui.view,arch_db:dobtor_project.view_project_exchange_import_form
+msgid "Preview"
+msgstr "預覽"
+
+#. module: dobtor_project
+#: model:ir.model.fields,field_description:dobtor_project.field_project_exchange_import__preview_line_ids
+msgid "Preview Lines"
+msgstr "預覽明細"
+
+#. module: dobtor_project
+#: model:ir.model,name:dobtor_project.model_project_project
+#: model:ir.model.fields,field_description:dobtor_project.field_project_exchange__project_id
+msgid "Project"
+msgstr "專案"
+
+#. module: dobtor_project
+#: model:ir.model,name:dobtor_project.model_project_baseline
+msgid "Project Baseline"
+msgstr "專案基線"
+
+#. module: dobtor_project
+#: model:ir.model,name:dobtor_project.model_project_baseline_line
+msgid "Project Baseline Line"
+msgstr "專案基線明細"
+
+#. module: dobtor_project
+#: model:ir.model,name:dobtor_project.model_project_exchange
+msgid "Project Gantt Exchange (Export)"
+msgstr "專案甘特圖交換（匯出）"
+
+#. module: dobtor_project
+#: model:ir.model,name:dobtor_project.model_project_exchange_import
+msgid "Project Gantt Exchange (Import)"
+msgstr "專案甘特圖交換（匯入）"
+
+#. module: dobtor_project
+#: model:ir.model,name:dobtor_project.model_project_milestone
+msgid "Project Milestone"
+msgstr "專案里程碑"
+
+#. module: dobtor_project
+#: model:ir.model,name:dobtor_project.model_project_task_detail_plan
+msgid "Project Task Detail Plan"
+msgstr "任務細節計劃"
+
+#. module: dobtor_project
+#: model:ir.model,name:dobtor_project.model_project_task_info
+msgid "Project Task Info"
+msgstr "任務資訊"
+
+#. module: dobtor_project
+#: model:ir.model,name:dobtor_project.model_project_task_predecessor
+msgid "Project Task Predecessor"
+msgstr "任務前置關聯"
+
+#. module: dobtor_project
+#: model:ir.model,name:dobtor_project.model_project_task_resource_link
+msgid "Project Task Resource Link"
+msgstr "任務資源指派"
+
+#. module: dobtor_project
+#: model:ir.model,name:dobtor_project.model_resource_resource
+msgid "Resources"
+msgstr "資源"
+
+#. module: dobtor_project
+#: model:ir.model.fields,field_description:dobtor_project.field_project_exchange_import_line__section
+msgid "Section"
+msgstr "區段"
+
+#. module: dobtor_project
+#: model:ir.model.fields,field_description:dobtor_project.field_project_exchange_import__project_id
+msgid "Target Project"
+msgstr "目標專案"
+
+#. module: dobtor_project
+#: model:ir.model,name:dobtor_project.model_project_task
+#: model:ir.model.fields,field_description:dobtor_project.field_project_baseline_line__task_id
+msgid "Task"
+msgstr "任務"
+
+#. module: dobtor_project
+#: model:ir.model.fields,field_description:dobtor_project.field_project_exchange_import__file_load
+msgid "Upload File"
+msgstr "上傳檔案"
+
+#. module: dobtor_project
+#: model:ir.model,name:dobtor_project.model_ir_ui_view
+msgid "View"
+msgstr "視圖"
+
+#. module: dobtor_project
+#: model:ir.model.fields,field_description:dobtor_project.field_ir_actions_act_window_view__view_mode
+#: model:ir.model.fields,field_description:dobtor_project.field_ir_ui_view__type
+msgid "View Type"
+msgstr "視圖類型"
+
+#. module: dobtor_project
+#: model:ir.model.fields,field_description:dobtor_project.field_project_exchange_import_line__xml_element
+msgid "XML Element"
+msgstr "XML 元素"
+
+#. module: dobtor_project
+#: model:ir.model.fields,field_description:dobtor_project.field_project_exchange_import_line__xml_value
+msgid "XML Value"
+msgstr "XML 值"
