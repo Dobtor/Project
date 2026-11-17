@@ -11,7 +11,8 @@ import { standardViewProps } from "@web/views/standard_view_props";
 import { FormViewDialog } from "@web/views/view_dialogs/form_view_dialog";
 
 import { ConfirmationDialog } from "@web/core/confirmation_dialog/confirmation_dialog";
-import { Component, useState, onWillUnmount } from "@odoo/owl";
+import { Component, useState, onWillStart, onWillUnmount } from "@odoo/owl";
+import { user } from "@web/core/user";
 import { registry } from "@web/core/registry";
 import { GanttModel } from "./gantt_model";
 import { previewBarsFromDiff, firstPreviewTask } from "./gantt_preview";
@@ -70,6 +71,10 @@ export class GanttController extends Component {
             // Scale & Baseline dropdown menus
             showScaleMenu: false,
             showBaselineMenu: false,
+            // Grouped toolbar menus: "view" | "schedule" | "output" | "filter" | null
+            openMenu: null,
+            // Export / Import XML wizards are manager-only (their ACL is)
+            isProjectManager: false,
             // Violation panel (Phase 2)
             showViolationPanel: false,
             violations: [],
@@ -87,6 +92,14 @@ export class GanttController extends Component {
             // Calendar: hide non-working days
             hideNonWorkingDays: savedHideNonWorking,
         });
+
+        onWillStart(async () => {
+            this.state.isProjectManager = await user.hasGroup("project.group_project_manager");
+        });
+        // Inspector edits are applied one at a time, in the order they were made
+        // (see onInspectorFieldChange).
+        this._inspectorQueue = Promise.resolve();
+        this._inspectorSeq = 0;
 
         // Preview overlay (display-only; see gantt_preview.js). Never reaches the model.
         this.preview = useState({ bars: null });
@@ -114,6 +127,9 @@ export class GanttController extends Component {
             }
             if (this.state.showBaselineMenu && !ev.target.closest(".o_gantt_tb_baseline_dropdown")) {
                 this.state.showBaselineMenu = false;
+            }
+            if (this.state.openMenu && !ev.target.closest(".o_gantt_tb_menu_" + this.state.openMenu)) {
+                this.state.openMenu = null;
             }
         };
         document.addEventListener("click", this._onClickOutside, true);
@@ -283,19 +299,29 @@ export class GanttController extends Component {
             this.notification.add(_t("請先選擇專案。"), { type: "warning" });
             return;
         }
-        this.state.isLoading = true;
-        try {
-            await this.model.compactLeft(projectId);
-            await this._loadWithScrollRestore(this.props);
-            this.notification.add(_t("壓縮完成。"), { type: "success" });
-        } catch (error) {
-            this.notification.add(
-                _t("壓縮失敗: %(error)s", { error: error.message || "" }),
-                { type: "danger" }
-            );
-        } finally {
-            this.state.isLoading = false;
-        }
+        // Compaction is the one action that DISCARDS link lags on purpose:
+        // say so before doing it.
+        this.displayDialog(ConfirmationDialog, {
+            title: _t("壓縮向左"),
+            body: _t("所有前置關聯的延遲（lag）將重設為 0，任務會依關聯盡量往前排緊。此動作無法以「復原」還原，確定要繼續嗎？"),
+            confirmLabel: _t("重設延遲並壓縮"),
+            confirm: async () => {
+                this.state.isLoading = true;
+                try {
+                    await this.model.compactLeft(projectId);
+                    await this._loadWithScrollRestore(this.props);
+                    this.notification.add(_t("壓縮完成。"), { type: "success" });
+                } catch (error) {
+                    this.notification.add(
+                        _t("壓縮失敗: %(error)s", { error: error.data?.message || error.message || "" }),
+                        { type: "danger" }
+                    );
+                } finally {
+                    this.state.isLoading = false;
+                }
+            },
+            dismiss: () => {},
+        });
     }
 
     async onSchedulerClick() {
@@ -495,14 +521,35 @@ export class GanttController extends Component {
     onScaleMenuToggle() {
         this.state.showScaleMenu = !this.state.showScaleMenu;
         this.state.showBaselineMenu = false;
+        this.state.openMenu = null;
     }
 
     async onBaselineMenuToggle() {
         this.state.showBaselineMenu = !this.state.showBaselineMenu;
         this.state.showScaleMenu = false;
+        this.state.openMenu = null;
         if (this.state.showBaselineMenu) {
             await this.loadBaselines();
         }
+    }
+
+    /** Grouped toolbar menus (檢視 / 排程 / 輸出 / 篩選). */
+    onMenuToggle(name) {
+        this.state.openMenu = this.state.openMenu === name ? null : name;
+        this.state.showScaleMenu = false;
+        this.state.showBaselineMenu = false;
+    }
+
+    /** Run a menu item's action and close the menu. */
+    onMenuItem(fn) {
+        this.state.openMenu = null;
+        this.state.showBaselineMenu = false;
+        return fn();
+    }
+
+    get activeFilterCount() {
+        return ["filterCriticalPath", "filterOverdue", "filterUnlinked"]
+            .filter(f => this.state[f]).length;
     }
 
     // -------------------------------------------------------------------------
@@ -649,6 +696,24 @@ export class GanttController extends Component {
 
         const api = this._rendererApi;
         const selectedId = api?.getSelectedRowId?.();
+
+        // A selected link takes precedence: clicking an arrow selects the arrow,
+        // so Delete must remove THAT link, not the task row behind it.
+        const selectedArrow = (ev.key === "Delete" || ev.key === "Backspace")
+            && document.querySelector(".o_gantt_view .o_gantt_arrow.o_gantt_arrow_selected");
+        if (selectedArrow) {
+            ev.preventDefault();
+            const predIdentifier = selectedArrow.getAttribute("data-pred-id") || selectedArrow.id;
+            this.displayDialog(ConfirmationDialog, {
+                body: _t("刪除這條前置關聯？"),
+                confirm: async () => {
+                    await this.model.deletePredecessor(predIdentifier);
+                    await this._loadWithScrollRestore(this.props);
+                },
+                dismiss: () => {},
+            });
+            return;
+        }
 
         if (ev.key === "Delete" && selectedId) {
             ev.preventDefault();
@@ -833,21 +898,32 @@ export class GanttController extends Component {
         this.state.inspectorRecordId = null;
     }
 
-    async onInspectorFieldChange(recordId, fieldName, newValue) {
-        // Date fields: use moveAndCascade (single RPC + server-side cascade)
-        // instead of updateRecord (multiple RPCs for cascade)
-        const dateFields = new Set([
-            this.model.archInfo?.dateStart || "date_start",
-            this.model.archInfo?.dateStop || "date_end",
-            this.model.archInfo?.planOffset || "plan_offset",
-            "plan_duration", "constrain_type", "constrain_date",
-        ]);
-        if (dateFields.has(fieldName)) {
-            await this.model.moveAndCascade(recordId, { [fieldName]: newValue });
-        } else {
-            await this.model.updateRecord(recordId, { [fieldName]: newValue });
-        }
-        await this._loadWithScrollRestore(this.props);
+    onInspectorFieldChange(recordId, fieldName, newValue) {
+        // Edits are serialised: each one is sent only after the previous one
+        // finished, so the server always ends on the LAST value the user chose
+        // (parallel writes from a fast sequence of edits could land in any
+        // order). Only the newest edit reloads the chart.
+        const seq = ++this._inspectorSeq;
+        const run = async () => {
+            // Date fields: use moveAndCascade (single RPC + server-side cascade)
+            // instead of updateRecord (multiple RPCs for cascade)
+            const dateFields = new Set([
+                this.model.archInfo?.dateStart || "date_start",
+                this.model.archInfo?.dateStop || "date_end",
+                this.model.archInfo?.planOffset || "plan_offset",
+                "plan_duration", "constrain_type", "constrain_date",
+            ]);
+            if (dateFields.has(fieldName)) {
+                await this.model.moveAndCascade(recordId, { [fieldName]: newValue });
+            } else {
+                await this.model.updateRecord(recordId, { [fieldName]: newValue });
+            }
+            if (seq === this._inspectorSeq) {
+                await this._loadWithScrollRestore(this.props);
+            }
+        };
+        this._inspectorQueue = this._inspectorQueue.then(run, run);
+        return this._inspectorQueue;
     }
 
     // -------------------------------------------------------------------------
@@ -903,7 +979,10 @@ export class GanttController extends Component {
 
     async onSaveBaselineClick() {
         const projectId = this._getProjectIdFromContext();
-        if (!projectId) return;
+        if (!projectId) {
+            this.notification.add(_t("請先選擇專案再儲存基線。"), { type: "warning" });
+            return;
+        }
         this.state.isLoading = true;
         try {
             const result = await this.model.saveBaseline(projectId);
@@ -922,9 +1001,9 @@ export class GanttController extends Component {
     }
 
     onBaselineClear() {
+        // Only the baseline ghosts — the timesheet ghosts are not a baseline.
         this.state.selectedBaselineId = null;
-        this.model.data.ghostBars = [];
-        this.model.notify();
+        this.model.clearBaselineGhosts();
     }
 
     onFilterToggle(filterName) {

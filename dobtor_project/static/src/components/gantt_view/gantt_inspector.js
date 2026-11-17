@@ -4,6 +4,7 @@ import { DateTimeInput } from "@web/core/datetime/datetime_input";
 import { _t } from "@web/core/l10n/translation";
 import { useService } from "@web/core/utils/hooks";
 import { serializeDateTime } from "@web/core/l10n/dates";
+import { localization } from "@web/core/l10n/localization";
 import { parseLagInput, hoursToInputFormat, humanizeHours } from "./gantt_utils";
 import { GANTT_COLORS } from "./gantt_colors";
 
@@ -64,6 +65,9 @@ export class GanttInspector extends Component {
                 milestoneLinks: true,
             },
             editingLagPredId: null,
+            // Live value of the progress slider while it is being dragged;
+            // null when the slider shows the saved value.
+            progressDraft: null,
             userQuery: "",
             userResults: [],
             showUserDropdown: false,
@@ -75,6 +79,9 @@ export class GanttInspector extends Component {
         });
 
         onWillUpdateProps(async (nextProps) => {
+            if (nextProps.record?.id !== this.props.record?.id) {
+                this.state.progressDraft = null;
+            }
             await this._loadUserNames(nextProps.record);
         });
     }
@@ -198,12 +205,40 @@ export class GanttInspector extends Component {
         this.props.onFieldChange(this.props.record.id, fieldName, ev.target.checked);
     }
 
-    onProgressChange(ev) {
+    _sliderValue(ev) {
+        return Math.min(100, Math.max(0, parseInt(ev.target.value, 10) || 0));
+    }
+
+    /** While dragging: only the label follows — no RPC per tick. */
+    onProgressInput(ev) {
+        this.state.progressDraft = this._sliderValue(ev);
+    }
+
+    /** On release (``change``): save once. */
+    async onProgressChange(ev) {
         if (!this.props.record) return;
         if (this.props.record._progressMode === 'timesheet') return;
-        const val = Math.min(100, Math.max(0, parseInt(ev.target.value, 10) || 0));
+        const val = this._sliderValue(ev);
+        this.state.progressDraft = val;
         const progressField = this.props.archInfo.progress || "progress";
-        this.props.onFieldChange(this.props.record.id, progressField, val);
+        try {
+            await this.props.onFieldChange(this.props.record.id, progressField, val);
+        } finally {
+            // Show the saved value again — unless the user already moved on.
+            if (this.state.progressDraft === val) {
+                this.state.progressDraft = null;
+            }
+        }
+    }
+
+    get progressValue() {
+        if (this.state.progressDraft !== null) return this.state.progressDraft;
+        return Math.round(this.props.record?._progress || 0);
+    }
+
+    /** Inspector datetimes: date + hours:minutes, no seconds. */
+    get shortDateTimeFormat() {
+        return `${localization.dateFormat} HH:mm`;
     }
 
     onColorSelect(colorIndex) {

@@ -248,8 +248,20 @@ export function useGanttArrowDraw(params) {
 
     // --- Arrow click/delete support ---
 
+    function _visibleArrowFor(target) {
+        const direct = target.closest(".o_gantt_arrow");
+        if (direct) return direct;
+        // The wide transparent hit area sits under the visible path; map it to
+        // the visible path of the same link.
+        const hit = target.closest(".o_gantt_arrow_hitarea");
+        const predId = hit?.getAttribute("data-pred-id");
+        if (!predId) return null;
+        const candidates = hit.parentNode?.querySelectorAll(".o_gantt_arrow") || [];
+        return [...candidates].find(p => p.getAttribute("data-pred-id") === predId) || null;
+    }
+
     function onArrowClick(ev) {
-        const path = ev.target.closest(".o_gantt_arrow");
+        const path = _visibleArrowFor(ev.target);
         if (!path) return;
 
         // Toggle selection on the arrow
@@ -266,8 +278,18 @@ export function useGanttArrowDraw(params) {
         }
     }
 
+    // Selecting anything else (a bar, a list row, empty space) drops the arrow
+    // selection, so the Delete key never acts on a link the user has moved on
+    // from.
+    function onDocPointerDown(ev) {
+        if (ev.target.closest?.(".o_gantt_arrow, .o_gantt_arrow_hitarea, .modal")) return;
+        document.querySelectorAll(".o_gantt_arrow_selected").forEach(
+            el => el.classList.remove("o_gantt_arrow_selected")
+        );
+    }
+
     function onArrowContextMenu(ev) {
-        const path = ev.target.closest(".o_gantt_arrow");
+        const path = _visibleArrowFor(ev.target);
         if (!path) return;
 
         ev.preventDefault();
@@ -332,6 +354,7 @@ export function useGanttArrowDraw(params) {
             arrowSvg.addEventListener("click", onArrowClick);
             arrowSvg.addEventListener("contextmenu", onArrowContextMenu);
         }
+        document.addEventListener("pointerdown", onDocPointerDown, true);
     });
 
     onWillUnmount(() => {
@@ -344,6 +367,7 @@ export function useGanttArrowDraw(params) {
             arrowSvg.removeEventListener("click", onArrowClick);
             arrowSvg.removeEventListener("contextmenu", onArrowContextMenu);
         }
+        document.removeEventListener("pointerdown", onDocPointerDown, true);
         document.removeEventListener("pointermove", onPointerMove);
         document.removeEventListener("pointerup", onPointerUp);
         document.removeEventListener("click", _removeDeleteMenu);

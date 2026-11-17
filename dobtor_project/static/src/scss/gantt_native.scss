@@ -1993,6 +1993,13 @@
     opacity: 0.5;
     z-index: 1;
     pointer-events: none;
+
+    // A saved baseline reads differently from the timesheet ghosts.
+    &.o_gantt_ghost_bar_baseline {
+        border-color: var(--gantt-accent-purple);
+        background: transparent;
+        opacity: 0.8;
+    }
 }
 
 // -----------------------------------------------------------------------------
@@ -2355,6 +2362,56 @@
         color: var(--gantt-accent-blue);
         font-weight: 600;
     }
+}
+
+// Dropdown items may be <button>s (grouped toolbar menus): reset UA styling.
+button.o_gantt_tb_dropdown_item {
+    width: 100%;
+    border: none;
+    background: transparent;
+    text-align: left;
+
+    &:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+    }
+}
+
+.o_gantt_tb_dropdown_divider {
+    height: 1px;
+    margin: 4px 0;
+    background: var(--gantt-separator);
+}
+
+// Labeled menu buttons (檢視 / 排程 / 基線 / 輸出 / 篩選)
+.o_gantt_tb_btn.o_gantt_tb_menu_btn {
+    width: auto;
+    padding: 0 8px;
+    gap: 5px;
+    font-size: 12px;
+
+    .o_gantt_tb_caret {
+        font-size: 10px;
+        opacity: 0.6;
+    }
+
+    &.o_gantt_tb_menu_open {
+        background: var(--gantt-fill-secondary);
+        color: var(--gantt-label-primary);
+    }
+}
+
+.o_gantt_tb_menu_count {
+    min-width: 14px;
+    height: 14px;
+    line-height: 14px;
+    font-size: 9px;
+    font-weight: 700;
+    text-align: center;
+    border-radius: 7px;
+    padding: 0 3px;
+    background: #fff;
+    color: var(--gantt-accent-blue);
 }
 
 .o_gantt_tb_dropdown_hint {

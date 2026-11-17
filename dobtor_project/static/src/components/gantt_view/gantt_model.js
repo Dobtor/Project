@@ -2,7 +2,7 @@
 
 import { Model } from "@web/model/model";
 import { _t } from "@web/core/l10n/translation";
-import { durationToLag, PLANNING_T0 } from "./gantt_utils";
+import { PLANNING_T0 } from "./gantt_utils";
 
 const { DateTime } = luxon;
 
@@ -89,9 +89,13 @@ export class GanttModel extends Model {
         this.sortMode = "seq";  // "seq" | "start" | "name"
 
         // Item 11: Undo/Redo history stacks
-        this._undoStack = [];  // Array of { type, recordId, before: {...}, after: {...} }
+        // Entries are { type: "txn", tasks, preds } (see _undoable) or
+        // { type: "tree", before, after } (outline moves).
+        this._undoStack = [];
         this._redoStack = [];
         this._maxHistory = 30;
+        this._txnDepth = 0;       // >0 while an undoable gesture is running
+        this._undoBusy = false;   // an undo/redo is being replayed
 
         // Deferred task infos refresh
         this._taskInfosStale = false;
@@ -188,23 +192,26 @@ export class GanttModel extends Model {
 
             this._calculateTimeRange();
             this._groupRecords();
-            await this._loadCalendarInfo();
-            await this._loadMilestones();
-            this._computeMilestonePositions();
-            this._expandTimeRange(this.data.milestones);
-            this._mergeMilestonesIntoGroups();
-            this._buildMilestoneLinks();
+            // Everything below depends only on the loaded tasks / groups, not on
+            // each other, so it goes out as ONE parallel round-trip instead of
+            // calendar → milestones → the rest (three sequential waits).
             const results = await Promise.allSettled([
                 this._loadPredecessors(),
                 this._loadResourceBars(),
                 this._loadTaskInfos(),
                 this._loadGhostBars(),
                 this._loadGroupAvatars(),
+                this._loadCalendarInfo(),
+                this._loadMilestones(),
             ]);
             const labels = [
                 _t("前置關聯"), _t("資源列"), _t("任務資訊"),
-                _t("Ghost 列"), _t("群組頭像"),
+                _t("Ghost 列"), _t("群組頭像"), _t("工作行事曆"), _t("里程碑"),
             ];
+            this._computeMilestonePositions();
+            this._expandTimeRange(this.data.milestones);
+            this._mergeMilestonesIntoGroups();
+            this._buildMilestoneLinks();
             for (let i = 0; i < results.length; i++) {
                 if (results[i].status === "rejected") {
                     console.error(`Failed to load ${labels[i]}:`, results[i].reason);
@@ -1412,7 +1419,9 @@ export class GanttModel extends Model {
             if (!ghostNameField || ghostNameField !== "name") fields.push("name");
             const results = await this.orm.searchRead(ghostModel, domain, fields, { limit: 2000 });
 
-            this.data.ghostBars = results
+            // A baseline the user picked survives a reload of the chart.
+            const baselineBars = (this.data.ghostBars || []).filter(g => g.kind === "baseline");
+            this.data.ghostBars = baselineBars.concat(results
                 .map(r => {
                     const taskVal = r[ghostTaskIdField];
                     const displayName = (ghostNameField && r[ghostNameField]) || r.name || "";
@@ -1441,14 +1450,15 @@ export class GanttModel extends Model {
                     if (!dateStart || !dateEnd) return null;
 
                     return {
-                        id: r.id,
+                        id: `ts_${r.id}`,
+                        kind: "timesheet",
                         taskId: Array.isArray(taskVal) ? taskVal[0] : taskVal,
                         name: displayName,
                         dateStart,
                         dateEnd,
                     };
                 })
-                .filter(Boolean);
+                .filter(Boolean));
         } catch (error) {
             console.warn("Failed to load ghost bars:", error);
             this.data.ghostBars = [];
@@ -1582,13 +1592,18 @@ export class GanttModel extends Model {
         }
 
         try {
+            // Never ask for group-restricted fields here (task_count /
+            // done_task_count are limited to project.group_project_milestone):
+            // one such field makes the whole read raise AccessError for every
+            // other user. Projects that have milestones switched off are
+            // skipped in the domain rather than read and discarded.
             const fields = [
                 "name", "project_id", "deadline", "deadline_datetime",
-                "is_reached", "sorting_seq", "task_count", "color_gantt",
+                "is_reached", "sorting_seq", "color_gantt",
             ];
             const rawMilestones = await this.orm.searchRead(
                 "project.milestone",
-                [["project_id", "in", projectIds]],
+                [["project_id", "in", projectIds], ["project_id.allow_milestones", "=", true]],
                 fields,
                 { limit: 500 }
             );
@@ -1887,7 +1902,7 @@ export class GanttModel extends Model {
             // Read back and process
             const raw = await this.orm.read("project.milestone", ids, [
                 "name", "project_id", "deadline", "deadline_datetime",
-                "is_reached", "sorting_seq", "task_count", "color_gantt",
+                "is_reached", "sorting_seq", "color_gantt",
             ]);
             if (raw && raw.length) {
                 const processed = this._processMilestoneRecord(raw[0]);
@@ -2538,6 +2553,11 @@ export class GanttModel extends Model {
 
     async renameRecord(recordId, newName) {
         const nameField = this.archInfo.name || "name";
+        return this._undoable(() => this._renameRecord(recordId, nameField, newName),
+            { [recordId]: [nameField, "display_name"] });
+    }
+
+    async _renameRecord(recordId, nameField, newName) {
         try {
             await this.orm.write(this.resModel, [recordId], { [nameField]: newName });
             const record = this._recordMap.get(recordId);
@@ -2565,44 +2585,40 @@ export class GanttModel extends Model {
         const parentTaskIdField = this.archInfo.predecessorParentTaskId || "parent_task_id";
         const typeField = this.archInfo.predecessorType || "type";
 
-        try {
-            // Auto-calculate lag from current positions
-            const source = this._recordMap.get(parentTaskId);
-            const target = this._recordMap.get(taskId);
-            let lagHours = 0;
+        return this._undoable(async () => {
+            try {
+                // lag_hours is the REQUIRED minimum gap the user sets, not a
+                // readout of where the bars happen to sit: a freshly drawn link
+                // starts at 0 and the cascade below pushes the successor only if
+                // the link is violated.
+                const ids = await this.orm.create(predModel, [{
+                    [taskIdField]: taskId,
+                    [parentTaskIdField]: parentTaskId,
+                    [typeField]: type || "FS",
+                    lag_hours: 0,
+                }]);
 
-            if (source && target) {
-                const sourceEnd = (source._hasChildren && source._summaryDateEnd) || source._dateEnd;
-                const targetStart = (target._hasChildren && target._summaryDateStart) || target._dateStart;
-                if (sourceEnd && targetStart) {
-                    const gapMs = targetStart.toMillis() - sourceEnd.toMillis();
-                    // Planning rows are positioned in working hours, and the
-                    // gap between two of them is already in those same hours.
-                    lagHours = durationToLag(gapMs);
-                }
+                // Reload predecessors FIRST so the new link is in data
+                await this._loadPredecessors();
+
+                // The new link may be violated the moment it exists: let the server
+                // relax the graph from its source (pushes only where there is real
+                // overlap) and send back the moved tasks.
+                await this.cascadeFrom(parentTaskId);
+
+                this.notify();
+                return ids[0];
+            } catch (error) {
+                console.error("Failed to create predecessor:", error);
+                // A cycle / ancestor link is refused by a server constraint —
+                // say so instead of silently drawing nothing.
+                this.notification.add(
+                    error?.data?.message || error?.message || _t("無法建立關聯"),
+                    { type: "danger", title: _t("無法建立關聯") }
+                );
+                return null;
             }
-
-            const ids = await this.orm.create(predModel, [{
-                [taskIdField]: taskId,
-                [parentTaskIdField]: parentTaskId,
-                [typeField]: type || "FS",
-                lag_hours: lagHours,
-            }]);
-
-            // Reload predecessors FIRST so the new link is in data
-            await this._loadPredecessors();
-
-            // The new link may be violated the moment it exists: let the server
-            // relax the graph from its source (pushes only where there is real
-            // overlap) and send back the moved tasks and recomputed lags.
-            await this.cascadeFrom(parentTaskId);
-
-            this.notify();
-            return ids[0];
-        } catch (error) {
-            console.error("Failed to create predecessor:", error);
-            return null;
-        }
+        });
     }
 
     /**
@@ -2618,7 +2634,9 @@ export class GanttModel extends Model {
         if (!sourceEnd) return null;
         const lagHrs = pred.lag_hours || 0;
         if (lagHrs === 0) return sourceEnd;
-        // lag_hours are working hours, and so is the planning axis — no scaling.
+        // lag_hours are working hours. On the planning axis that is exact; on a
+        // real calendar it is a wall-clock approximation — the server applies
+        // the lag through the work calendar and is authoritative.
         return sourceEnd.plus({ hours: lagHrs });
     }
 
@@ -2702,9 +2720,26 @@ export class GanttModel extends Model {
      *   SS: target.start >= source.start
      *   FF: target.end   >= source.end   → target.start >= source.end - duration
      *   SF: target.end   >= source.start → target.start >= source.start - duration
-     * Lag is dynamically recalculated after movement, not used as a constraint.
+     * Each boundary is shifted by the link's lag_hours — the required minimum
+     * gap (MS Project semantics; negative = lead). See _lagShift for units.
      * Works for both real dates and virtual (planning mode) dates.
      */
+    /**
+     * Shift a predecessor boundary by the link's required lag.
+     *
+     * lag_hours are WORKING hours. A planning-axis row is positioned in working
+     * hours already, so the shift is exact there; on a real calendar it is a
+     * wall-clock approximation used only to clamp a live drag — the server
+     * applies the lag through the work calendar and its cascade is
+     * authoritative.
+     */
+    _lagShift(dt, pred) {
+        if (!dt) return dt;
+        const lag = Number(pred?.lag_hours) || 0;
+        if (Math.abs(lag) < 1e-6) return dt;
+        return dt.plus({ hours: lag });
+    }
+
     getMinStartFromPredecessors(recordId) {
         const allPreds = this._predByChild.get(recordId) || [];
         if (allPreds.length === 0) return null;
@@ -2729,20 +2764,20 @@ export class GanttModel extends Model {
 
             let boundary = null;
             if (linkType === "FS") {
-                // target.start >= source.end
-                boundary = sourceEnd;
+                // target.start >= source.end + lag
+                boundary = this._lagShift(sourceEnd, pred);
             } else if (linkType === "SS") {
-                // target.start >= source.start
-                boundary = sourceStart;
+                // target.start >= source.start + lag
+                boundary = this._lagShift(sourceStart, pred);
             } else if (linkType === "FF" && durationMs > 0) {
-                // target.end >= source.end → target.start >= source.end - duration
+                // target.end >= source.end + lag → target.start >= that - duration
                 if (sourceEnd) {
-                    boundary = sourceEnd.minus({ milliseconds: durationMs });
+                    boundary = this._lagShift(sourceEnd, pred).minus({ milliseconds: durationMs });
                 }
             } else if (linkType === "SF" && durationMs > 0) {
-                // target.end >= source.start → target.start >= source.start - duration
+                // target.end >= source.start + lag → target.start >= that - duration
                 if (sourceStart) {
-                    boundary = sourceStart.minus({ milliseconds: durationMs });
+                    boundary = this._lagShift(sourceStart, pred).minus({ milliseconds: durationMs });
                 }
             }
 
@@ -2774,11 +2809,13 @@ export class GanttModel extends Model {
 
             let boundary = null;
             if (linkType === "FF") {
-                // target.end >= source.end
-                boundary = (source._hasChildren && source._summaryDateEnd) || source._dateEnd;
+                // target.end >= source.end + lag
+                boundary = this._lagShift(
+                    (source._hasChildren && source._summaryDateEnd) || source._dateEnd, pred);
             } else if (linkType === "SF") {
-                // target.end >= source.start
-                boundary = (source._hasChildren && source._summaryDateStart) || source._dateStart;
+                // target.end >= source.start + lag
+                boundary = this._lagShift(
+                    (source._hasChildren && source._summaryDateStart) || source._dateStart, pred);
             }
 
             if (boundary && (!minEnd || boundary > minEnd)) {
@@ -3176,8 +3213,9 @@ export class GanttModel extends Model {
      * a new link was drawn into or out of it, so its successors may now overlap.
      *
      * Same server engine as every gesture (it simply skips the write step), so
-     * the pushes land on the work calendar and the lags come back recalculated.
-     * No undo entry: nothing the user did is being recorded here.
+     * the pushes land on the work calendar and honour each link's lag.
+     * No undo entry of its own: when it runs as part of a user gesture (a new
+     * link, a lag edit) that gesture's undo entry captures the pushes.
      */
     async cascadeFrom(recordId) {
         try {
@@ -3197,38 +3235,28 @@ export class GanttModel extends Model {
      * Replaces the old pattern of updateRecord + pushFS + pushAncestor + recalcLags + reload.
      */
     async moveAndCascade(recordId, vals, shiftHours, options = {}) {
-        // Item 11: snapshot before state for undo
-        const beforeState = this._snapshotRecord(recordId);
-        try {
-            const kwargs = {
-                vals: vals || null,
-                shift_hours: shiftHours ?? null,
-            };
-            if (options.context) kwargs.context = options.context;
+        // Undo restores EVERY task the cascade moved, not only the dragged one.
+        return this._undoable(async () => {
+            try {
+                const kwargs = {
+                    vals: vals || null,
+                    shift_hours: shiftHours ?? null,
+                };
+                if (options.context) kwargs.context = options.context;
 
-            const diff = await this.orm.call(
-                this.resModel, "action_move_and_cascade",
-                [[recordId]], kwargs);
+                const diff = await this.orm.call(
+                    this.resModel, "action_move_and_cascade",
+                    [[recordId]], kwargs);
 
-            this._applyServerDiff(diff);
-
-            // Item 11: record after state and push to undo stack
-            if (beforeState) {
-                const afterState = this._snapshotRecord(recordId);
-                if (afterState) {
-                    this._pushUndoState({
-                        type: "move",
-                        recordId,
-                        before: beforeState,
-                        after: afterState,
-                    });
-                }
+                this._applyServerDiff(diff);
+                return true;
+            } catch (error) {
+                console.error("moveAndCascade failed:", error);
+                this.notification.add(
+                    error?.data?.message || _t("移動任務失敗"), { type: "danger" });
+                return false;
             }
-            return true;
-        } catch (error) {
-            console.error("moveAndCascade failed, fallback to reload:", error);
-            return false;
-        }
+        });
     }
 
     /**
@@ -3350,102 +3378,84 @@ export class GanttModel extends Model {
     async updatePredecessor(predId, values) {
         const predModel = this.archInfo.predecessorModel;
         if (!predModel || !predId) return false;
+        const numericId = parseInt(predId, 10);
+        if (!numericId) return false;
 
-        try {
-            const numericId = parseInt(predId, 10);
-            if (!numericId) return false;
+        return this._undoable(async () => {
+            try {
+                await this.orm.write(predModel, [numericId], values);
+                await this._loadPredecessors();
 
-            const lagChanged = "lag_hours" in values;
-
-            await this.orm.write(predModel, [numericId], values);
-            await this._loadPredecessors();
-
-            // If lag changed, move the successor to the new effective position.
-            //
-            // The move is handed to the server engine (action_move_and_cascade)
-            // like every other gesture: it snaps the new start into working time,
-            // re-derives the end from the task's scheduled hours, relaxes the
-            // whole dependency graph once and returns the authoritative diff.
-            //
-            // Writing it here instead — with skip_date_snap, a wall-clock
-            // duration carried over, and _pushFSSuccessors/_pushAncestor/_recalc
-            // run from the client afterwards — dropped the successor exactly
-            // where the arithmetic landed, evenings and weekends included. That
-            // silently changed its work hours, which is the one thing
-            // plan_duration exists to pin down, and it pushed the successors a
-            // second time from local dates the server had already moved.
-            //
-            // Consequence to expect: because the start may snap forward, the
-            // recomputed lag can come back larger than the number just typed —
-            // lag_hours is a readout of the real gap, and every other gesture in
-            // this view recomputes it the same way.
-            if (lagChanged) {
+                // lag_hours / type are a REQUIREMENT on the successor. Let the
+                // server engine relax the graph from the link's source: it pushes
+                // the successor (through the work calendar) only when the link is
+                // now violated, and never pulls it earlier — a larger gap than
+                // the lag is legal.
                 const pred = this._predById.get(numericId);
-                if (pred && (pred.type || "FS").toUpperCase() === "FS") {
-                    const source = this._recordMap.get(pred.parent_task_id);
-                    const target = this._recordMap.get(pred.task_id);
-                    if (source && target) {
-                        const effectiveEnd = this._getEffectiveSourceEnd(source, pred);
-                        const targetStart = (target._hasChildren && target._summaryDateStart) || target._dateStart;
-                        if (effectiveEnd && targetStart && Math.abs(effectiveEnd.toMillis() - targetStart.toMillis()) > 60000) {
-                            await this.alignRecordTo(target, effectiveEnd);
-                        }
-                    }
+                if (pred && pred.parent_task_id) {
+                    await this.cascadeFrom(pred.parent_task_id);
                 }
-            }
 
-            for (const group of this.data.groups) {
-                this._computeGroupSummaryDates(group);
+                for (const group of this.data.groups) {
+                    this._computeGroupSummaryDates(group);
+                }
+                this.notify();
+                return true;
+            } catch (error) {
+                console.error("Failed to update predecessor:", error);
+                this.notification.add(
+                    error?.data?.message || _t("更新關聯失敗"), { type: "danger" });
+                return false;
             }
-            this.notify();
-            return true;
-        } catch (error) {
-            console.error("Failed to update predecessor:", error);
-            return false;
-        }
+        });
     }
 
     async deletePredecessor(predIdentifier) {
         const predModel = this.archInfo.predecessorModel;
         if (!predModel) return false;
 
-        try {
-            let predId;
-            // predIdentifier can be "arrow_parentId_childId" or a numeric ID
-            if (typeof predIdentifier === "string" && predIdentifier.startsWith("arrow_")) {
-                const parts = predIdentifier.split("_");
-                const parentTaskId = parseInt(parts[1], 10);
-                const taskId = parseInt(parts[2], 10);
-
-                if (!parentTaskId || !taskId) return false;
-
+        let predId;
+        // predIdentifier can be "arrow_parentId_childId" or a numeric ID
+        if (typeof predIdentifier === "string" && predIdentifier.startsWith("arrow_")) {
+            const parts = predIdentifier.split("_");
+            const parentTaskId = parseInt(parts[1], 10);
+            const taskId = parseInt(parts[2], 10);
+            if (!parentTaskId || !taskId) return false;
+            const local = (this._predByChild.get(taskId) || [])
+                .find(p => p.parent_task_id === parentTaskId && p.id);
+            predId = local?.id;
+            if (!predId) {
                 const taskIdField = this.archInfo.predecessorTaskId || "task_id";
                 const parentTaskIdField = this.archInfo.predecessorParentTaskId || "parent_task_id";
-
-                // Find the predecessor record
-                const results = await this.orm.searchRead(predModel, [
-                    [taskIdField, "=", taskId],
-                    [parentTaskIdField, "=", parentTaskId],
-                ], ["id"], { limit: 1 });
-
-                if (!results.length) return false;
-                predId = results[0].id;
-            } else {
-                predId = parseInt(predIdentifier, 10);
+                try {
+                    const results = await this.orm.searchRead(predModel, [
+                        [taskIdField, "=", taskId],
+                        [parentTaskIdField, "=", parentTaskId],
+                    ], ["id"], { limit: 1 });
+                    predId = results[0]?.id;
+                } catch (error) {
+                    console.error("Failed to find predecessor:", error);
+                    return false;
+                }
             }
-
-            if (!predId) return false;
-
-            await this.orm.unlink(predModel, [predId]);
-
-            // Reload predecessors
-            await this._loadPredecessors();
-            this.notify();
-            return true;
-        } catch (error) {
-            console.error("Failed to delete predecessor:", error);
-            return false;
+        } else {
+            predId = parseInt(predIdentifier, 10);
         }
+        if (!predId) return false;
+
+        return this._undoable(async () => {
+            try {
+                await this.orm.unlink(predModel, [predId]);
+                await this._loadPredecessors();
+                this.notify();
+                return true;
+            } catch (error) {
+                console.error("Failed to delete predecessor:", error);
+                this.notification.add(
+                    error?.data?.message || _t("刪除關聯失敗"), { type: "danger" });
+                return false;
+            }
+        });
     }
 
     // -------------------------------------------------------------------------
@@ -3481,15 +3491,16 @@ export class GanttModel extends Model {
     // Phase 3D: Baseline Management
     // -------------------------------------------------------------------------
 
+    /**
+     * Show a saved baseline as ghost bars. Baseline ghosts live next to the
+     * timesheet ghosts (kind "timesheet", loaded with the chart) and replacing
+     * or clearing the baseline never touches those.
+     */
     async loadBaselineAsGhosts(baselineId) {
-        if (!baselineId) {
-            this.data.ghostBars = [];
-            this.notify();
-            return;
-        }
-        const taskIds = this.data.records.map(r => r.id);
-        if (!taskIds.length) {
-            this.data.ghostBars = [];
+        const keep = (this.data.ghostBars || []).filter(g => g.kind !== "baseline");
+        const taskIds = this.data.records.map(r => r.id).filter(id => id > 0);
+        if (!baselineId || !taskIds.length) {
+            this.data.ghostBars = keep;
             this.notify();
             return;
         }
@@ -3500,19 +3511,26 @@ export class GanttModel extends Model {
                 ["task_id", "date_start", "date_end", "duration", "progress"],
                 { limit: 2000 }
             );
-            this.data.ghostBars = results.map(r => {
+            const baselineBars = results.map(r => {
                 const taskId = Array.isArray(r.task_id) ? r.task_id[0] : r.task_id;
                 const ds = GanttModel.parseOdooDate(r.date_start);
                 const de = GanttModel.parseOdooDate(r.date_end);
                 if (!ds || !de) return null;
-                return { id: r.id, taskId, name: "Baseline", dateStart: ds, dateEnd: de };
+                return { id: `bl_${r.id}`, kind: "baseline", taskId, name: _t("基線"), dateStart: ds, dateEnd: de };
             }).filter(Boolean);
+            this.data.ghostBars = [...keep, ...baselineBars];
             this.notify();
         } catch (e) {
             console.warn("Failed to load baseline:", e);
-            this.data.ghostBars = [];
+            this.data.ghostBars = keep;
             this.notify();
         }
+    }
+
+    /** Hide the baseline ghosts; timesheet ghosts stay. */
+    clearBaselineGhosts() {
+        this.data.ghostBars = (this.data.ghostBars || []).filter(g => g.kind !== "baseline");
+        this.notify();
     }
 
     async getBaselines(projectId) {
@@ -3529,6 +3547,16 @@ export class GanttModel extends Model {
     }
 
     async updateRecord(recordId, values, options = {}) {
+        if (options.undo === false) {
+            return this._updateRecord(recordId, values, options);
+        }
+        const fieldsTouched = Object.keys(values);
+        if ("name" in values) fieldsTouched.push("display_name");
+        return this._undoable(() => this._updateRecord(recordId, values, options),
+            { [recordId]: fieldsTouched });
+    }
+
+    async _updateRecord(recordId, values, options = {}) {
         try {
             // Milestone records use negative IDs → write to project.milestone
             const record = this._recordMap.get(recordId);
@@ -3642,6 +3670,10 @@ export class GanttModel extends Model {
     // -------------------------------------------------------------------------
 
     async updatePlanDuration(recordId, hours) {
+        return this._undoable(() => this._updatePlanDuration(recordId, hours));
+    }
+
+    async _updatePlanDuration(recordId, hours) {
         const record = this._recordMap.get(recordId);
         if (!record) return false;
 
@@ -3699,6 +3731,11 @@ export class GanttModel extends Model {
      */
     async moveMultipleRecords(recordIds, shiftHours, options = {}) {
         if (!recordIds || recordIds.length === 0) return;
+        // One undo entry for the whole selection (and everything it pushed).
+        return this._undoable(() => this._moveMultipleRecords(recordIds, shiftHours, options));
+    }
+
+    async _moveMultipleRecords(recordIds, shiftHours, options = {}) {
         try {
             const kwargs = {
                 shift_hours: shiftHours,
@@ -3722,30 +3759,177 @@ export class GanttModel extends Model {
     // Item 11: Undo / Redo
     // -------------------------------------------------------------------------
 
-    _snapshotRecord(recordId) {
-        const record = this._recordMap.get(recordId);
-        if (!record) return null;
-        const dateStartField = this.archInfo.dateStart || "date_start";
-        const dateStopField = this.archInfo.dateStop || "date_end";
-        const planDurField = this.archInfo.planDuration || "plan_duration";
-        const planOffField = this.archInfo.planOffset || "plan_offset";
-        const snap = {
-            [dateStartField]: record[dateStartField] || null,
-            [dateStopField]: record[dateStopField] || null,
-            [planDurField]: record[planDurField] ?? null,
-            [planOffField]: record[planOffField] ?? null,
-        };
-        // Snapshot predecessor lags (for undo/redo)
-        const predLags = {};
-        const relatedPreds = [
-            ...(this._predByParent.get(recordId) || []),
-            ...(this._predByChild.get(recordId) || []),
-        ].filter(p => p.id);
-        for (const pred of relatedPreds) {
-            predLags[pred.id] = pred.lag_hours || 0;
+    /**
+     * Run ``fn`` (a user gesture) as ONE undoable step.
+     *
+     * Before and after it, the dates of every leaf task, the fields named in
+     * ``extraFields`` ({recordId: [field, ...]}) and the whole predecessor set
+     * are snapshotted locally; whatever differs becomes the undo entry. That is
+     * what makes undo of a move also put back the successors the server
+     * cascade pushed, and what lets link create/delete, lag edits, progress,
+     * renames and inspector edits share one mechanism.
+     *
+     * Nested calls (a gesture that calls another undoable method) fold into
+     * the outermost entry; nothing is recorded while an undo/redo replays.
+     */
+    async _undoable(fn, extraFields = {}) {
+        if (this._txnDepth > 0 || this._undoBusy) {
+            return fn();
         }
-        snap._predLags = predLags;
-        return snap;
+        const before = this._txnSnapshot(extraFields);
+        this._txnDepth++;
+        let result;
+        try {
+            result = await fn();
+        } finally {
+            this._txnDepth--;
+        }
+        const op = this._txnDiff(before, this._txnSnapshot(extraFields));
+        if (op) this._pushUndoState(op);
+        return result;
+    }
+
+    /** Fields that carry a leaf task's position on the chart. */
+    _txnDateFields() {
+        return [
+            this.archInfo.dateStart || "date_start",
+            this.archInfo.dateStop || "date_end",
+            this.archInfo.planOffset || "plan_offset",
+            this.archInfo.planDuration || "plan_duration",
+            this.archInfo.constrainType || "constrain_type",
+            this.archInfo.constrainDate || "constrain_date",
+        ];
+    }
+
+    static _txnValue(value) {
+        if (value === undefined || value === null) return false;
+        if (Array.isArray(value)) {
+            // many2one [id, name] → id; x2many commands [[6, 0, ids]] → ids
+            if (value.length === 2 && typeof value[0] === "number" && typeof value[1] === "string") {
+                return value[0];
+            }
+            if (value.length && Array.isArray(value[0]) && value[0][0] === 6) {
+                return [...value[0][2]];
+            }
+            return [...value];
+        }
+        return value;
+    }
+
+    _txnSnapshot(extraFields) {
+        const dateFields = this._txnDateFields();
+        const tasks = {};
+        for (const r of this.data.records) {
+            if (r._isMilestoneRecord || r._hasChildren) continue;
+            const snap = {};
+            for (const f of dateFields) {
+                if (f in r) snap[f] = GanttModel._txnValue(r[f]);
+            }
+            tasks[r.id] = snap;
+        }
+        for (const [rid, fieldList] of Object.entries(extraFields || {})) {
+            const r = this._recordMap.get(Number(rid));
+            if (!r) continue;
+            const snap = tasks[r.id] || (tasks[r.id] = {});
+            for (const f of fieldList) {
+                snap[f] = GanttModel._txnValue(r[f]);
+            }
+        }
+        const preds = {};
+        for (const p of this.data.predecessors) {
+            preds[`${p.parent_task_id}_${p.task_id}`] = {
+                parent_task_id: p.parent_task_id,
+                task_id: p.task_id,
+                type: p.type || "FS",
+                lag_hours: p.lag_hours || 0,
+            };
+        }
+        return { tasks, preds };
+    }
+
+    _txnDiff(before, after) {
+        const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+        const tasks = {};
+        for (const [id, b] of Object.entries(before.tasks)) {
+            const a = after.tasks[id];
+            if (!a) continue;
+            const bd = {};
+            const ad = {};
+            for (const f of Object.keys(b)) {
+                if (f in a && !same(a[f], b[f])) {
+                    bd[f] = b[f];
+                    ad[f] = a[f];
+                }
+            }
+            if (Object.keys(bd).length) tasks[id] = { before: bd, after: ad };
+        }
+        const preds = {};
+        const keys = new Set([...Object.keys(before.preds), ...Object.keys(after.preds)]);
+        for (const k of keys) {
+            const b = before.preds[k] || null;
+            const a = after.preds[k] || null;
+            if (!same(a, b)) preds[k] = { before: b, after: a };
+        }
+        if (!Object.keys(tasks).length && !Object.keys(preds).length) return null;
+        return { type: "txn", tasks, preds };
+    }
+
+    /** Write a txn entry's ``side`` ("before" | "after") back to the server. */
+    async _applyTxn(op, side) {
+        const other = side === "before" ? "after" : "before";
+        const predModel = this.archInfo.predecessorModel;
+        const taskIdField = this.archInfo.predecessorTaskId || "task_id";
+        const parentTaskIdField = this.archInfo.predecessorParentTaskId || "parent_task_id";
+        const typeField = this.archInfo.predecessorType || "type";
+        const predIdOf = (key) => {
+            const p = this.data.predecessors.find(
+                x => `${x.parent_task_id}_${x.task_id}` === key);
+            return p?.id;
+        };
+
+        // 1. Links first, so the task dates written next are not pushed by a
+        //    link that is about to disappear.
+        if (predModel) {
+            for (const [key, change] of Object.entries(op.preds)) {
+                const want = change[side];
+                const have = change[other];
+                const id = predIdOf(key);
+                if (!want && have) {
+                    if (id) await this.orm.unlink(predModel, [id]);
+                } else if (want && !id) {
+                    await this.orm.create(predModel, [{
+                        [taskIdField]: want.task_id,
+                        [parentTaskIdField]: want.parent_task_id,
+                        [typeField]: want.type,
+                        lag_hours: want.lag_hours,
+                    }]);
+                } else if (want && id) {
+                    await this.orm.write(predModel, [id], {
+                        [typeField]: want.type, lag_hours: want.lag_hours,
+                    });
+                }
+            }
+        }
+
+        // 2. Task fields, written raw: the snapshot already holds the cascaded
+        //    result, so the server must not cascade or snap it again.
+        const context = { skip_cascade_push: true, skip_date_snap: true };
+        for (const [idStr, change] of Object.entries(op.tasks)) {
+            const id = Number(idStr);
+            const vals = {};
+            for (const [f, v] of Object.entries(change[side])) {
+                if (f === "display_name") continue;
+                const ftype = this.fields?.[f]?.type;
+                vals[f] = (ftype === "many2many" || ftype === "one2many")
+                    ? [[6, 0, v || []]] : v;
+            }
+            if (!Object.keys(vals).length) continue;
+            if (id < 0) {
+                await this.orm.write("project.milestone", [-id], vals);
+            } else {
+                await this.orm.write(this.resModel, [id], vals, { context });
+            }
+        }
     }
 
     _pushUndoState(operation) {
@@ -3818,19 +4002,37 @@ export class GanttModel extends Model {
     }
 
     async undo() {
-        if (this._undoStack.length === 0) return false;
+        if (this._undoBusy || this._undoStack.length === 0) return false;
         const op = this._undoStack.pop();
-        await this._applyUndoRedoState(op, "undo");
-        this._redoStack.push(op);
-        return true;
+        const ok = await this._replay(op, "undo");
+        if (ok) this._redoStack.push(op);
+        return ok;
     }
 
     async redo() {
-        if (this._redoStack.length === 0) return false;
+        if (this._undoBusy || this._redoStack.length === 0) return false;
         const op = this._redoStack.pop();
-        await this._applyUndoRedoState(op, "redo");
-        this._undoStack.push(op);
-        return true;
+        const ok = await this._replay(op, "redo");
+        if (ok) this._undoStack.push(op);
+        return ok;
+    }
+
+    async _replay(op, direction) {
+        this._undoBusy = true;
+        try {
+            await this._applyUndoRedoState(op, direction);
+            return true;
+        } catch (error) {
+            console.error(`${direction} failed:`, error);
+            this.notification.add(
+                error?.data?.message || (direction === "undo" ? _t("復原失敗") : _t("重做失敗")),
+                { type: "danger" });
+            // Server state may be half-applied: reload so the chart shows the truth.
+            if (this._lastLoadProps) await this.load(this._lastLoadProps);
+            return false;
+        } finally {
+            this._undoBusy = false;
+        }
     }
 
     async _applyUndoRedoState(op, direction) {
@@ -3839,37 +4041,14 @@ export class GanttModel extends Model {
             await this._restoreTree(direction === "undo" ? op.before : op.after);
             return;
         }
-        const state = direction === "undo" ? op.before : op.after;
-        if (!state || !op.recordId) return;
-        // Restore task fields
-        const fields = { ...state };
-        const predLags = fields._predLags;
-        delete fields._predLags;
-        if (op.type === "move" || op.type === "resize") {
-            await this.updateRecord(op.recordId, fields, { context: { skip_date_snap: true } });
-        }
-        // Restore predecessor lags
-        if (predLags) {
-            const predModel = this.archInfo.predecessorModel;
-            if (predModel) {
-                const writes = [];
-                for (const [predIdStr, lagHours] of Object.entries(predLags)) {
-                    const predId = parseInt(predIdStr);
-                    const pred = this._predById.get(predId);
-                    if (pred && Math.abs((pred.lag_hours || 0) - lagHours) > 0.001) {
-                        pred.lag_hours = lagHours;
-                        writes.push(this.orm.write(predModel, [predId], { lag_hours: lagHours }));
-                    }
-                }
-                if (writes.length) await Promise.all(writes);
+        if (op.type === "txn") {
+            await this._applyTxn(op, direction === "undo" ? "before" : "after");
+            // Reload authoritative state (ancestor roll-ups, milestones, links).
+            // load() keeps the undo/redo stacks.
+            if (this._lastLoadProps) {
+                await this.load(this._lastLoadProps);
             }
         }
-        // Recompute everything
-        for (const group of this.data.groups) {
-            this._computeGroupSummaryDates(group);
-        }
-        this._recomputeMilestonePositions();
-        this.notify();
     }
 
     async clearProjectScheduleDates(groupId) {

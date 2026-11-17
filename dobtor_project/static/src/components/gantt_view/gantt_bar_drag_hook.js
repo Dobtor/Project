@@ -366,7 +366,7 @@ export function useGanttBarDrag(params) {
                 const lagInfo = params.getPredLagPreview(recordId, cellsDelta);
                 if (lagInfo && lagInfo.length > 0) {
                     for (const info of lagInfo) {
-                        lines.push(`<div class="o_gantt_hint_row o_gantt_hint_lag"><span class="o_gantt_hint_label">${escapeHtml(info.type)} lag:</span> ${escapeHtml(info.currentLag)} → ${escapeHtml(info.newLag)}</div>`);
+                        lines.push(`<div class="o_gantt_hint_row o_gantt_hint_lag"><span class="o_gantt_hint_label">${escapeHtml(info.type)} ${escapeHtml(_t("間隔"))}:</span> ${escapeHtml(info.currentLag)} → ${escapeHtml(info.newLag)}${info.requiredLag ? ` <span class="o_gantt_hint_label">(${escapeHtml(_t("需 ≥"))} ${escapeHtml(info.requiredLag)})</span>` : ""}</div>`);
                     }
                 }
             }

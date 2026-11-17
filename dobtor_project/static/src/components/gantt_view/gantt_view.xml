@@ -21,14 +21,12 @@
             <!-- Toolbar (rendered in o_content area, below control panel) -->
             <div class="o_gantt_toolbar">
 
-                <!-- Group 1: Navigation -->
+                <!-- Direct buttons: the ones used every day. 「跳至今天」 stays the
+                     FIRST direct <button> of .o_gantt_toolbar — dobtor_xmind
+                     inserts its mind-map buttons before button[1]. -->
                 <button class="o_gantt_tb_btn" t-on-click="onTodayClick" title="跳至今天"
                         t-att-disabled="isPlanningMode">
                     <i class="fa fa-crosshairs"/>
-                </button>
-                <!-- 壓縮向左 -->
-                <button class="o_gantt_tb_btn" t-on-click="() => this.onCompactLeftClick()" title="壓縮向左">
-                    <i class="fa fa-angle-double-left"/>
                 </button>
                 <div class="o_gantt_tb_dropdown o_gantt_tb_scale_dropdown">
                     <button class="o_gantt_tb_btn"
@@ -45,102 +43,117 @@
                         </t>
                     </div>
                 </div>
-
-                <div class="o_gantt_tb_sep"/>
-
-                <!-- Group 2: View -->
-                <button class="o_gantt_tb_btn" t-on-click="onExpandAll" title="全部展開">
-                    <i class="fa fa-expand"/>
-                </button>
-                <button class="o_gantt_tb_btn" t-on-click="onCollapseAll" title="全部收合">
-                    <i class="fa fa-compress"/>
-                </button>
-                <button class="o_gantt_tb_btn" t-on-click="onSortToggle"
-                        t-att-title="'排序: ' + sortLabel">
-                    <i class="fa fa-sort-amount-asc"/>
-                </button>
-                <button class="o_gantt_tb_btn" t-on-click="() => this.onWeekTypeToggle()"
-                        t-att-title="'週開始: ' + weekTypeLabel"
-                        t-att-disabled="isPlanningMode">
-                    <i class="fa fa-calendar"/>
-                </button>
-                <button t-att-class="'o_gantt_tb_btn' + (state.showListDetail ? ' active' : '')"
-                        t-on-click="() => this.onListDetailToggle()" title="清單明細">
-                    <i class="fa fa-list-ul"/>
-                </button>
-                <button t-att-class="'o_gantt_tb_btn' + (state.showIntersection ? ' active' : '')"
-                        t-on-click="() => this.onIntersectionToggle()" title="交叉檢視">
-                    <i class="fa fa-align-left"/>
-                </button>
-                <button t-att-class="'o_gantt_tb_btn' + (state.hideNonWorkingDays ? ' active' : '')"
-                        t-on-click="() => this.onHideNonWorkingDaysToggle()" title="隱藏非工作日"
-                        t-att-disabled="isPlanningMode">
-                    <i class="fa fa-calendar-times-o"/>
-                </button>
-
-                <div class="o_gantt_tb_sep"/>
-
-                <!-- Group 3: Schedule -->
                 <button class="o_gantt_tb_btn o_gantt_tb_btn_accent"
                         t-on-click="onSchedulerClick"
                         t-att-disabled="isLoading" title="自動排程">
                     <i t-att-class="'fa ' + (isLoading ? 'fa-spinner fa-spin' : 'fa-magic')"/>
                 </button>
-                <button class="o_gantt_tb_btn" t-on-click="() => this.onCatchUpClick()" title="追趕進度"
-                        t-att-disabled="isPlanningMode">
-                    <i class="fa fa-step-forward"/>
-                </button>
-                <button class="o_gantt_tb_btn" t-on-click="() => this.onRescheduleClick()" title="重新排程未完成"
-                        t-att-disabled="isPlanningMode">
-                    <i class="fa fa-forward"/>
-                </button>
-                <button class="o_gantt_tb_btn" t-on-click="() => this.onLevelResourcesClick()" title="資源平準化">
-                    <i class="fa fa-balance-scale"/>
-                </button>
-                <button class="o_gantt_tb_btn" t-on-click="() => this.onAlignConstraintsClick()" title="對齊前置限制"
-                        t-att-disabled="isLoading">
-                    <i class="fa fa-indent"/>
-                </button>
 
                 <div class="o_gantt_tb_sep"/>
 
-                <!-- Group 4: Data -->
-                <!-- 「重新整理」按鈕已移除：它的 fa-refresh 與 dobtor_xmind 加在
-                     工具列最左端的「同步心智圖」同圖示，兩顆並排容易誤按。
-                     onRefresh() 方法保留 —— 分頁器 onPagerClick() 仍會呼叫它。 -->
-                <button class="o_gantt_tb_btn" t-on-click="() => this.onExportClick()" title="匯出 XML">
-                    <i class="fa fa-download"/>
-                </button>
-                <button class="o_gantt_tb_btn" t-on-click="() => this.onImportClick()" title="匯入 XML">
-                    <i class="fa fa-upload"/>
-                </button>
+                <!-- 檢視 -->
+                <div class="o_gantt_tb_dropdown o_gantt_tb_menu_view">
+                    <button t-att-class="'o_gantt_tb_btn o_gantt_tb_menu_btn' + (state.openMenu === 'view' ? ' o_gantt_tb_menu_open' : '')"
+                            t-on-click.stop="() => this.onMenuToggle('view')" title="檢視選項">
+                        <i class="fa fa-eye"/><span>檢視</span><i class="fa fa-caret-down o_gantt_tb_caret"/>
+                    </button>
+                    <div class="o_gantt_tb_dropdown_menu" t-if="state.openMenu === 'view'">
+                        <button class="o_gantt_tb_dropdown_item" title="全部展開"
+                                t-on-click="() => this.onMenuItem(() => this.onExpandAll())">
+                            <i class="fa fa-fw fa-expand"/>全部展開
+                        </button>
+                        <button class="o_gantt_tb_dropdown_item" title="全部收合"
+                                t-on-click="() => this.onMenuItem(() => this.onCollapseAll())">
+                            <i class="fa fa-fw fa-compress"/>全部收合
+                        </button>
+                        <button class="o_gantt_tb_dropdown_item" t-att-title="'排序: ' + sortLabel"
+                                t-on-click="() => this.onSortToggle()">
+                            <i class="fa fa-fw fa-sort-amount-asc"/>排序：<t t-esc="sortLabel"/>
+                        </button>
+                        <button class="o_gantt_tb_dropdown_item" t-att-title="'週開始: ' + weekTypeLabel"
+                                t-att-disabled="isPlanningMode"
+                                t-on-click="() => this.onWeekTypeToggle()">
+                            <i class="fa fa-fw fa-calendar"/>週開始：<t t-esc="weekTypeLabel"/>
+                        </button>
+                        <button t-att-class="'o_gantt_tb_dropdown_item' + (state.showListDetail ? ' active' : '')"
+                                title="清單明細" t-on-click="() => this.onListDetailToggle()">
+                            <i class="fa fa-fw fa-list-ul"/>清單明細
+                        </button>
+                        <button t-att-class="'o_gantt_tb_dropdown_item' + (state.showIntersection ? ' active' : '')"
+                                title="交叉檢視" t-on-click="() => this.onIntersectionToggle()">
+                            <i class="fa fa-fw fa-align-left"/>交叉檢視
+                        </button>
+                        <button t-att-class="'o_gantt_tb_dropdown_item' + (state.hideNonWorkingDays ? ' active' : '')"
+                                title="隱藏非工作日" t-att-disabled="isPlanningMode"
+                                t-on-click="() => this.onHideNonWorkingDaysToggle()">
+                            <i class="fa fa-fw fa-calendar-times-o"/>隱藏非工作日
+                        </button>
+                    </div>
+                </div>
 
-                <div class="o_gantt_tb_sep"/>
+                <!-- 排程 -->
+                <div class="o_gantt_tb_dropdown o_gantt_tb_menu_schedule">
+                    <button t-att-class="'o_gantt_tb_btn o_gantt_tb_menu_btn' + (state.openMenu === 'schedule' ? ' o_gantt_tb_menu_open' : '')"
+                            t-on-click.stop="() => this.onMenuToggle('schedule')" title="排程工具">
+                        <i class="fa fa-sliders"/><span>排程</span><i class="fa fa-caret-down o_gantt_tb_caret"/>
+                    </button>
+                    <div class="o_gantt_tb_dropdown_menu" t-if="state.openMenu === 'schedule'">
+                        <button class="o_gantt_tb_dropdown_item" title="追趕進度" t-att-disabled="isPlanningMode"
+                                t-on-click="() => this.onMenuItem(() => this.onCatchUpClick())">
+                            <i class="fa fa-fw fa-step-forward"/>追趕進度
+                        </button>
+                        <button class="o_gantt_tb_dropdown_item" title="重新排程未完成" t-att-disabled="isPlanningMode"
+                                t-on-click="() => this.onMenuItem(() => this.onRescheduleClick())">
+                            <i class="fa fa-fw fa-forward"/>重新排程未完成
+                        </button>
+                        <button class="o_gantt_tb_dropdown_item" title="資源平準化"
+                                t-on-click="() => this.onMenuItem(() => this.onLevelResourcesClick())">
+                            <i class="fa fa-fw fa-balance-scale"/>資源平準化
+                        </button>
+                        <button class="o_gantt_tb_dropdown_item" title="對齊前置限制" t-att-disabled="isLoading"
+                                t-on-click="() => this.onMenuItem(() => this.onAlignConstraintsClick())">
+                            <i class="fa fa-fw fa-indent"/>對齊前置限制
+                        </button>
+                        <button class="o_gantt_tb_dropdown_item" title="壓縮向左"
+                                t-on-click="() => this.onMenuItem(() => this.onCompactLeftClick())">
+                            <i class="fa fa-fw fa-angle-double-left"/>壓縮向左（延遲歸零）
+                        </button>
+                        <div class="o_gantt_tb_dropdown_divider"/>
+                        <button class="o_gantt_tb_dropdown_item" title="選取任務設為自動"
+                                t-on-click="() => this.onMenuItem(() => this.onBatchSetAuto())">
+                            <i class="fa fa-fw fa-bolt"/>選取任務設為自動
+                        </button>
+                        <button class="o_gantt_tb_dropdown_item" title="選取任務設為手動"
+                                t-on-click="() => this.onMenuItem(() => this.onBatchSetManual())">
+                            <i class="fa fa-fw fa-hand-paper-o"/>選取任務設為手動
+                        </button>
+                        <button class="o_gantt_tb_dropdown_item" title="移除選取任務限制"
+                                t-on-click="() => this.onMenuItem(() => this.onBatchRemoveConstraints())">
+                            <i class="fa fa-fw fa-unlock"/>移除選取任務限制
+                        </button>
+                        <button class="o_gantt_tb_dropdown_item" title="細節計畫"
+                                t-on-click="() => this.onMenuItem(() => this.onDetailPlanClick())">
+                            <i class="fa fa-fw fa-tasks"/>細節計畫
+                        </button>
+                    </div>
+                </div>
 
-                <!-- Group 5: Output -->
-                <button class="o_gantt_tb_btn" t-on-click="() => this.onPrintClick()" title="列印">
-                    <i class="fa fa-print"/>
-                </button>
-                <button class="o_gantt_tb_btn" t-on-click="onReportClick" title="PDF 報表">
-                    <i class="fa fa-file-pdf-o"/>
-                </button>
-
-                <div class="o_gantt_tb_sep"/>
-
-                <!-- Group 6: Baseline -->
-                <button class="o_gantt_tb_btn" t-on-click="() => this.onSaveBaselineClick()" title="儲存基線">
-                    <i class="fa fa-camera"/>
-                </button>
+                <!-- 基線 -->
                 <div class="o_gantt_tb_dropdown o_gantt_tb_baseline_dropdown">
-                    <button t-att-class="'o_gantt_tb_btn' + (state.selectedBaselineId ? ' active' : '')"
+                    <button t-att-class="'o_gantt_tb_btn o_gantt_tb_menu_btn' + (state.selectedBaselineId ? ' active' : '')"
                             t-on-click.stop="onBaselineMenuToggle" title="選擇基線">
-                        <i class="fa fa-history"/>
+                        <i class="fa fa-history"/><span>基線</span><i class="fa fa-caret-down o_gantt_tb_caret"/>
                     </button>
                     <div class="o_gantt_tb_dropdown_menu" t-if="state.showBaselineMenu">
-                        <div class="o_gantt_tb_dropdown_item" t-if="state.selectedBaselineId"
-                             t-on-click.stop="() => { this.onBaselineClear(); this.state.showBaselineMenu = false; }">
-                            <i class="fa fa-eye-slash"/> 清除基線
-                        </div>
+                        <button class="o_gantt_tb_dropdown_item" title="儲存基線"
+                                t-on-click="() => this.onMenuItem(() => this.onSaveBaselineClick())">
+                            <i class="fa fa-fw fa-camera"/>儲存基線
+                        </button>
+                        <button class="o_gantt_tb_dropdown_item" t-if="state.selectedBaselineId" title="清除基線"
+                                t-on-click.stop="() => { this.onBaselineClear(); this.state.showBaselineMenu = false; }">
+                            <i class="fa fa-fw fa-eye-slash"/>清除基線
+                        </button>
+                        <div class="o_gantt_tb_dropdown_divider"/>
                         <t t-foreach="state.baselines" t-as="bl" t-key="bl.id">
                             <div t-att-class="'o_gantt_tb_dropdown_item' + (state.selectedBaselineId === bl.id ? ' active' : '')"
                                  t-on-click.stop="() => { this.onBaselineSelect(bl.id); this.state.showBaselineMenu = false; }">
@@ -153,42 +166,66 @@
                     </div>
                 </div>
 
+                <!-- 輸出 -->
+                <div class="o_gantt_tb_dropdown o_gantt_tb_menu_output">
+                    <button t-att-class="'o_gantt_tb_btn o_gantt_tb_menu_btn' + (state.openMenu === 'output' ? ' o_gantt_tb_menu_open' : '')"
+                            t-on-click.stop="() => this.onMenuToggle('output')" title="輸出與交換">
+                        <i class="fa fa-share-square-o"/><span>輸出</span><i class="fa fa-caret-down o_gantt_tb_caret"/>
+                    </button>
+                    <div class="o_gantt_tb_dropdown_menu" t-if="state.openMenu === 'output'">
+                        <button class="o_gantt_tb_dropdown_item" title="列印"
+                                t-on-click="() => this.onMenuItem(() => this.onPrintClick())">
+                            <i class="fa fa-fw fa-print"/>列印
+                        </button>
+                        <button class="o_gantt_tb_dropdown_item" title="PDF 報表"
+                                t-on-click="() => this.onMenuItem(() => this.onReportClick())">
+                            <i class="fa fa-fw fa-file-pdf-o"/>PDF 報表
+                        </button>
+                        <!-- 匯出／匯入精靈的存取權限只開給專案管理員 -->
+                        <t t-if="state.isProjectManager">
+                            <div class="o_gantt_tb_dropdown_divider"/>
+                            <!-- 「重新整理」按鈕已移除：它的 fa-refresh 與 dobtor_xmind 加在
+                                 工具列最左端的「同步心智圖」同圖示，兩顆並排容易誤按。
+                                 onRefresh() 方法保留 —— 分頁器 onPagerClick() 仍會呼叫它。 -->
+                            <button class="o_gantt_tb_dropdown_item" title="匯出 XML"
+                                    t-on-click="() => this.onMenuItem(() => this.onExportClick())">
+                                <i class="fa fa-fw fa-download"/>匯出 XML
+                            </button>
+                            <button class="o_gantt_tb_dropdown_item" title="匯入 XML"
+                                    t-on-click="() => this.onMenuItem(() => this.onImportClick())">
+                                <i class="fa fa-fw fa-upload"/>匯入 XML
+                            </button>
+                        </t>
+                    </div>
+                </div>
+
+                <!-- 篩選 -->
+                <div class="o_gantt_tb_dropdown o_gantt_tb_menu_filter">
+                    <button t-att-class="'o_gantt_tb_btn o_gantt_tb_menu_btn' + (activeFilterCount ? ' active' : '')"
+                            t-on-click.stop="() => this.onMenuToggle('filter')" title="篩選">
+                        <i class="fa fa-filter"/><span>篩選</span>
+                        <span class="o_gantt_tb_menu_count" t-if="activeFilterCount" t-esc="activeFilterCount"/>
+                        <i class="fa fa-caret-down o_gantt_tb_caret"/>
+                    </button>
+                    <div class="o_gantt_tb_dropdown_menu" t-if="state.openMenu === 'filter'">
+                        <button t-att-class="'o_gantt_tb_dropdown_item' + (state.filterCriticalPath ? ' active' : '')"
+                                title="關鍵路徑" t-on-click="() => this.onFilterToggle('filterCriticalPath')">
+                            <i class="fa fa-fw fa-fire"/>關鍵路徑
+                        </button>
+                        <button t-att-class="'o_gantt_tb_dropdown_item' + (state.filterOverdue ? ' active' : '')"
+                                title="逾期" t-att-disabled="isPlanningMode"
+                                t-on-click="() => this.onFilterToggle('filterOverdue')">
+                            <i class="fa fa-fw fa-hourglass-end"/>逾期
+                        </button>
+                        <button t-att-class="'o_gantt_tb_dropdown_item' + (state.filterUnlinked ? ' active' : '')"
+                                title="未關聯" t-on-click="() => this.onFilterToggle('filterUnlinked')">
+                            <i class="fa fa-fw fa-unlink"/>未關聯
+                        </button>
+                    </div>
+                </div>
+
                 <div class="o_gantt_tb_sep"/>
 
-                <!-- Group 7: Filter -->
-                <button t-att-class="'o_gantt_tb_btn' + (state.filterCriticalPath ? ' active' : '')"
-                        t-on-click="() => this.onFilterToggle('filterCriticalPath')" title="關鍵路徑">
-                    <i class="fa fa-fire"/>
-                </button>
-                <button t-att-class="'o_gantt_tb_btn' + (state.filterOverdue ? ' active' : '')"
-                        t-on-click="() => this.onFilterToggle('filterOverdue')" title="逾期"
-                        t-att-disabled="isPlanningMode">
-                    <i class="fa fa-hourglass-end"/>
-                </button>
-                <button t-att-class="'o_gantt_tb_btn' + (state.filterUnlinked ? ' active' : '')"
-                        t-on-click="() => this.onFilterToggle('filterUnlinked')" title="未關聯">
-                    <i class="fa fa-unlink"/>
-                </button>
-
-                <div class="o_gantt_tb_sep"/>
-
-                <!-- Group 8: Batch -->
-                <button class="o_gantt_tb_btn" t-on-click="() => this.onBatchSetAuto()" title="選取任務設為自動">
-                    <i class="fa fa-bolt"/>
-                </button>
-                <button class="o_gantt_tb_btn" t-on-click="() => this.onBatchSetManual()" title="選取任務設為手動">
-                    <i class="fa fa-hand-paper-o"/>
-                </button>
-                <button class="o_gantt_tb_btn" t-on-click="() => this.onBatchRemoveConstraints()" title="移除選取任務限制">
-                    <i class="fa fa-unlock"/>
-                </button>
-
-                <div class="o_gantt_tb_sep"/>
-
-                <!-- Group 9: Misc -->
-                <button class="o_gantt_tb_btn" t-on-click="() => this.onDetailPlanClick()" title="細節計畫">
-                    <i class="fa fa-tasks"/>
-                </button>
                 <button t-att-class="'o_gantt_tb_btn' + (state.showViolationPanel ? ' active' : '')"
                         t-on-click="onViolationToggle" title="違規">
                     <i class="fa fa-exclamation-triangle"/>
@@ -710,9 +747,9 @@
                                 </t>
                                 <!-- Ghost/Baseline bars -->
                                 <t t-foreach="getGhostBars(row)" t-as="ghostBar" t-key="ghostBar.id">
-                                    <div class="o_gantt_ghost_bar"
-                                         t-att-style="getGhostBarStyle(ghostBar)"
-                                         t-att-title="'基線: ' + (ghostBar.name || '')"/>
+                                    <div t-att-style="getGhostBarStyle(ghostBar)"
+                                         t-att-class="'o_gantt_ghost_bar' + (ghostBar.kind === 'baseline' ? ' o_gantt_ghost_bar_baseline' : ' o_gantt_ghost_bar_timesheet')"
+                                         t-att-title="(ghostBar.kind === 'baseline' ? '基線: ' : '工時單: ') + (ghostBar.name || '')"/>
                                 </t>
                                 <!-- Preview overlay: proposed window (display-only) -->
                                 <t t-foreach="getPreviewBars(row)" t-as="previewBar" t-key="'pv_' + row.id">
@@ -923,7 +960,7 @@
                             </div>
                             <div class="o_gantt_inspector_field">
                                 <label>期限</label>
-                                <DateTimeInput type="'datetime'"
+                                <DateTimeInput type="'datetime'" format="shortDateTimeFormat"
                                                value="props.record._dateStart || undefined"
                                                onApply="(dt) => this.onDateTimeApply('deadline_datetime', dt)"/>
                             </div>
@@ -1067,13 +1104,13 @@
                         <t t-if="!props.isPlanningMode">
                             <div class="o_gantt_inspector_field">
                                 <label>開始</label>
-                                <DateTimeInput type="'datetime'"
+                                <DateTimeInput type="'datetime'" format="shortDateTimeFormat"
                                                value="props.record._dateStart || undefined"
                                                onApply="(dt) => this.onDateTimeApply(props.archInfo.dateStart || 'date_start', dt)"/>
                             </div>
                             <div class="o_gantt_inspector_field">
                                 <label>結束</label>
-                                <DateTimeInput type="'datetime'"
+                                <DateTimeInput type="'datetime'" format="shortDateTimeFormat"
                                                value="props.record._dateEnd || undefined"
                                                onApply="(dt) => this.onDateTimeApply(props.archInfo.dateStop || 'date_end', dt)"/>
                             </div>
@@ -1095,10 +1132,11 @@
                             <t t-else="">
                                 <div class="o_gantt_inspector_progress_row">
                                     <input type="range" min="0" max="100"
-                                           t-att-value="Math.round(props.record._progress || 0)"
-                                           t-on-input="onProgressChange"/>
+                                           t-att-value="progressValue"
+                                           t-on-input="onProgressInput"
+                                           t-on-change="onProgressChange"/>
                                     <span class="o_gantt_inspector_progress_val"
-                                          t-esc="Math.round(props.record._progress || 0) + '%'"/>
+                                          t-esc="progressValue + '%'"/>
                                 </div>
                             </t>
                         </div>
@@ -1126,7 +1164,7 @@
                             <div class="o_gantt_inspector_field"
                                  t-if="props.record[props.archInfo.constrainType || 'constrain_type'] and props.record[props.archInfo.constrainType || 'constrain_type'] !== 'asap' and props.record[props.archInfo.constrainType || 'constrain_type'] !== 'alap'">
                                 <label>限制日期</label>
-                                <DateTimeInput type="'datetime'"
+                                <DateTimeInput type="'datetime'" format="shortDateTimeFormat"
                                                value="props.record._constrainDate || undefined"
                                                onApply="(dt) => this.onDateTimeApply(props.archInfo.constrainDate || 'constrain_date', dt)"/>
                             </div>

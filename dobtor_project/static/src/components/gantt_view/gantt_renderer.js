@@ -1005,7 +1005,10 @@ export class GanttRenderer extends Component {
 
         const results = [];
 
-        // Incoming FS: this task is the child (task_id), lag = childStart - sourceEnd
+        // The hint shows the GAP (childStart - sourceEnd) before → after the
+        // gesture, next to the link's required lag — lag_hours itself is a
+        // user setting and does not change when bars move.
+        // Incoming FS: this task is the child (task_id), gap = childStart - sourceEnd
         // Affected by drag (both ends move) or left-resize (start moves)
         if (mode === "both" || mode === "incoming") {
             const incomingFs = preds.filter(p =>
@@ -1026,6 +1029,7 @@ export class GanttRenderer extends Component {
                     sourceName: source.display_name || String(pred.parent_task_id),
                     currentLag: humanizeHours(currentLagHours, hpd, dpw),
                     newLag: humanizeHours(newLagHours, hpd, dpw),
+                    requiredLag: humanizeHours(pred.lag_hours || 0, hpd, dpw),
                 });
             }
         }
@@ -1051,6 +1055,7 @@ export class GanttRenderer extends Component {
                     sourceName: child.display_name || String(pred.task_id),
                     currentLag: humanizeHours(currentLagHours, hpd, dpw),
                     newLag: humanizeHours(newLagHours, hpd, dpw),
+                    requiredLag: humanizeHours(pred.lag_hours || 0, hpd, dpw),
                 });
             }
         }
@@ -1938,27 +1943,9 @@ export class GanttRenderer extends Component {
     }
 
     async onDeletePredecessor(predIdentifier) {
-        // Optimistic removal: immediately filter out from local data for instant UI feedback
-        const preds = this.props.model.data?.predecessors;
-        let removed = null;
-        let removedIdx = -1;
-        if (preds) {
-            const numId = parseInt(predIdentifier, 10);
-            removedIdx = preds.findIndex(p => p.id === numId);
-            if (removedIdx !== -1) {
-                removed = preds.splice(removedIdx, 1)[0];
-                this.props.model.notify();
-            }
-        }
-        try {
-            await this.props.model.deletePredecessor(predIdentifier);
-        } catch (e) {
-            // Rollback on failure
-            if (removed && preds && removedIdx !== -1) {
-                preds.splice(removedIdx, 0, removed);
-                this.props.model.notify();
-            }
-        }
+        // No optimistic local removal: the model snapshots the link set for
+        // undo, so the link must still be there when the delete starts.
+        await this.props.model.deletePredecessor(predIdentifier);
     }
 
     async onUpdatePredecessor(predId, values) {
