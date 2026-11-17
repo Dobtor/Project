@@ -56,6 +56,14 @@ class ProjectTaskPredecessor(models.Model):
         # Sync depend_on_ids when blocking-related fields change
         if res and any(f in vals for f in ('parent_task_id', 'task_id', 'enable_blocking')):
             self._sync_depend_on_ids()
+        # lag_hours is the REQUIRED gap: raising it (or changing the link type)
+        # can violate the link right now, so relax the graph from the source.
+        # The engine only pushes on a real violation, never pulls back.
+        if res and any(f in vals for f in ('lag_hours', 'type')) \
+                and not self.env.context.get('skip_cascade_push'):
+            sources = self.mapped('parent_task_id')
+            if sources:
+                sources._cascade_fs_push()
         return res
 
     @api.model_create_multi

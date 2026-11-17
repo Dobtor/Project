@@ -772,6 +772,18 @@ class ProjectTaskNative(models.Model):
             return end - timedelta(hours=hours)
         return start_dt.astimezone(pytz.UTC).replace(tzinfo=None)
 
+    def _shift_work_hours(self, dt, hours):
+        """``dt`` moved by ``hours`` of working time — later when positive,
+        earlier when negative. Used for dependency lag, which is a number of
+        working hours (MS Project semantics), so a 1-day lag from Friday 17:00
+        lands on Monday 17:00, not on Saturday."""
+        self.ensure_one()
+        if not dt or not hours:
+            return dt
+        if hours > 0:
+            return self._end_from_work_hours(dt, hours)
+        return self._start_from_work_hours(dt, -hours)
+
     def _plan_dates_from(self, start):
         """Given a desired start, return the (start, end) pair a leaf task must
         actually occupy: start snapped into working time, end derived from

@@ -249,13 +249,24 @@ class TestPlanningMode(SchedulingCase):
         a.action_move_and_cascade(vals={"plan_offset": 8.0})        # A now ends at 24
         self.assertEqual(b.plan_offset, 16.0)                        # B must end at 24
 
-    def test_lag_is_recalculated(self):
+    def test_lag_is_not_overwritten_by_a_move(self):
         a, b = self._p("A", 0), self._p("B", 100)
         pred = self._link(a, b)
         diff = a.action_move_and_cascade(vals={"plan_offset": 24.0})
-        # B is not pushed (room to spare); the lag is the new gap: B.start 100 - A.end 32
-        self.assertEqual(pred.lag_hours, 68.0)
-        self.assertEqual(diff["predecessors"][pred.id], {"lag_hours": 68.0})
+        # B is not pushed (room to spare) and the lag the user set (0) stays:
+        # lag_hours is the REQUIRED gap, not a readout of the current one.
+        self.assertEqual(b.plan_offset, 100.0)
+        self.assertEqual(pred.lag_hours, 0.0)
+        self.assertEqual(diff["predecessors"], {})
+
+    def test_planning_push_honours_lag(self):
+        a, b = self._p("A", 0), self._p("B", 8)
+        pred = self._link(a, b)
+        pred.write({"lag_hours": 10.0})          # B must start at A.end 8 + 10
+        self.assertEqual(b.plan_offset, 18.0)
+        a.action_move_and_cascade(vals={"plan_offset": 4.0})
+        self.assertEqual(b.plan_offset, 22.0)
+        self.assertEqual(pred.lag_hours, 10.0)
 
 
 @tagged("post_install", "-at_install")
@@ -332,6 +343,20 @@ class TestViolations(SchedulingCase):
         found = [v for v in self.project.check_violations() if v["type"] == "unlinked"]
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0]["severity"], "info")
+
+    def test_resource_overload_message_is_in_percent_once(self):
+        res = self.env["resource.resource"].create({"name": "Rp", "max_capacity": 1.0})
+        a = self._task("A", d(2), d(2, 17), schedule_mode="manual")
+        b = self._task("B", d(2), d(2, 17), schedule_mode="manual")
+        self.env["project.task.resource.link"].create([
+            {"task_id": a.id, "resource_id": res.id, "load_factor": 1.0},
+            {"task_id": b.id, "resource_id": res.id, "load_factor": 0.9}])
+        msgs = [v["message"] for v in self.project.check_violations()
+                if v["type"] == "resource_overload"]
+        self.assertEqual(len(msgs), 1)
+        self.assertIn("190%", msgs[0])
+        self.assertIn("100%", msgs[0])
+        self.assertNotIn("19000", msgs[0])
 
     def test_resource_overload(self):
         res = self.env["resource.resource"].create({"name": "R", "max_capacity": 1.0})

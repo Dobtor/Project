@@ -238,6 +238,16 @@ class ProjectTaskNativeScheduler(models.Model):
                 skip_auto_complete=True,
             ).write(vals)
 
+        # A task flagged by an earlier run that is no longer on a cycle (or that
+        # this run did not touch) must not keep reporting a loop.
+        stale_loop = arch_tasks.filtered(
+            lambda t: t.p_loop and t.id not in {
+                tn["id"] for tn in calc_tasks if tn["p_loop"]})
+        if stale_loop:
+            stale_loop.with_context(
+                skip_date_snap=True, skip_cascade_push=True, skip_auto_complete=True,
+            ).write({'p_loop': False})
+
     def _project_get_date(self, project_ap, tasks_ap, scheduling_type):
         prj_task_date = []
         if scheduling_type == "forward":
@@ -262,7 +272,13 @@ class ProjectTaskNativeScheduler(models.Model):
         return project_ap
 
     def _ap_calc_tasks_list(self, project_ap, tasks_ap, t_params, revers_step=False):
-        """Calculate tasks list - removed unnecessary sudo()"""
+        """One scheduling pass (forward = early dates, backward = late dates).
+
+        1. every root (no incoming link in the pass direction) is anchored on the
+           project start/end;
+        2. every other task is scheduled once, in topological order, from ALL of
+           its predecessors — see :meth:`_ap_propagate`.
+        """
         search_tasks = []
         scheduling_type = t_params["scheduling_type"]
         project_id = t_params["project_id"]
@@ -293,147 +309,273 @@ class ProjectTaskNativeScheduler(models.Model):
             tasks_ap = self._ap_calc_scheduler_first_work(
                 task=search_task, tasks=tasks_ap, project=project_ap, t_params=local_params, revers_step=revers_step
             )
-        return tasks_ap
+        return self._ap_propagate(tasks_ap, local_params)
 
     def _ap_calc_scheduler_first_work(self, task, tasks, project, t_params, revers_step=False):
+        """Anchor a root task (no predecessor in the pass direction) on the
+        project start (forward) or end (backward). Propagation to its
+        successors is done afterwards, once, by :meth:`_ap_propagate`."""
         scheduling_type = t_params["scheduling_type"]
 
-        if not task.child_ids:
-            vals = {}
-
-            if task.schedule_mode == "auto":
-                task_obj = self._task_from_list(tasks, task.id)
-
-                if scheduling_type == "forward":
-                    direction = "normal"
-                    date_type = "date_start"
-                    cp_date_start = "soon_date_start"
-                    cp_date_end = "soon_date_end"
-                elif scheduling_type == "backward":
-                    direction = "revers"
-                    date_type = "date_end"
-                    cp_date_start = "late_date_start"
-                    cp_date_end = "late_date_end"
-                else:
-                    return tasks
-
-                new_date = project[date_type]
-                if not new_date:
-                    return tasks
-
-                # Use plan_offset to preserve relative position from planning mode
-                plan_offset = task_obj.get("plan_offset", 0)
-                if plan_offset:
-                    proj_obj = t_params.get("project")
-                    if proj_obj and proj_obj.use_calendar and proj_obj.resource_calendar_id:
-                        # plan_offset is in working hours — convert via calendar
-                        offset_task = {
-                            "id": 0,
-                            "name": "_offset_calc",
-                            "project_id": proj_obj,
-                            "task_resource_ids": task_obj.get("task_resource_ids", self.env['project.task.resource.link']),
-                            "task_res": task_obj.get("task_res", [{"calendar_id": proj_obj.resource_calendar_id.id or -1,
-                                                                     "resource_id": -1, "load_factor": 1, "load_control": "no"}]),
-                            "fixed_calc_type": "duration",
-                            "plan_duration": plan_offset,
-                        }
-                        offset_level = self._get_calendar_level(
-                            offset_task, new_date, plan_offset, t_params, direction=direction)
-                        if offset_level:
-                            new_date = self._get_date_from_level(
-                                offset_level, "date_to" if direction == "normal" else "date_from",
-                                "max" if direction == "normal" else "min") or new_date
-                        else:
-                            new_date = new_date + timedelta(hours=plan_offset)
-                    else:
-                        new_date = new_date + timedelta(hours=plan_offset)
-
-                calendar_level, date_start, date_end = self._ap_calc_period(
-                    task_obj=task_obj, direction=direction, new_date=new_date, date_type=date_type, t_params=t_params
-                )
-
-                vals[cp_date_start] = date_start
-                vals[cp_date_end] = date_end
-
-                vals, calendar_level = self._scheduler_work_constrain(
-                    task_obj, vals, calendar_level, scheduling_type, t_params
-                )
-
-                if calendar_level:
-                    vals["detail_plan"] = calendar_level
-
-                tasks = [self._task_date_update(x_task, task.id, vals) for x_task in tasks]
-            else:
-                vals["calc"] = True
-                tasks = [self._task_date_update(x_task, task.id, vals) for x_task in tasks]
-
-            tasks = self._ap_calc_scheduler_recur_work(
-                task_id=task.id, project=project, tasks=tasks, t_params=t_params, revers_step=revers_step
-            )
+        if task.child_ids:
             return tasks
+
+        vals = {}
+        if task.schedule_mode != "auto":
+            vals["calc"] = True
+            return [self._task_date_update(x_task, task.id, vals) for x_task in tasks]
+
+        task_obj = self._task_from_list(tasks, task.id)
+        if not task_obj:
+            return tasks
+
+        if scheduling_type == "forward":
+            direction = "normal"
+            date_type = "date_start"
+            cp_date_start = "soon_date_start"
+            cp_date_end = "soon_date_end"
+        elif scheduling_type == "backward":
+            direction = "revers"
+            date_type = "date_end"
+            cp_date_start = "late_date_start"
+            cp_date_end = "late_date_end"
         else:
             return tasks
 
+        new_date = project[date_type]
+        if not new_date:
+            return tasks
+
+        # Use plan_offset to preserve relative position from planning mode
+        plan_offset = task_obj.get("plan_offset", 0)
+        if plan_offset:
+            proj_obj = t_params.get("project")
+            if proj_obj and proj_obj.use_calendar and proj_obj.resource_calendar_id:
+                # plan_offset is in working hours — convert via calendar
+                offset_task = {
+                    "id": 0,
+                    "name": "_offset_calc",
+                    "project_id": proj_obj,
+                    "task_resource_ids": task_obj.get("task_resource_ids", self.env['project.task.resource.link']),
+                    "task_res": task_obj.get("task_res", [{"calendar_id": proj_obj.resource_calendar_id.id or -1,
+                                                             "resource_id": -1, "load_factor": 1, "load_control": "no"}]),
+                    "fixed_calc_type": "duration",
+                    "plan_duration": plan_offset,
+                }
+                offset_level = self._get_calendar_level(
+                    offset_task, new_date, plan_offset, t_params, direction=direction)
+                if offset_level:
+                    new_date = self._get_date_from_level(
+                        offset_level, "date_to" if direction == "normal" else "date_from",
+                        "max" if direction == "normal" else "min") or new_date
+                else:
+                    new_date = new_date + timedelta(hours=plan_offset)
+            else:
+                new_date = new_date + timedelta(hours=plan_offset)
+
+        calendar_level, date_start, date_end = self._ap_calc_period(
+            task_obj=task_obj, direction=direction, new_date=new_date, date_type=date_type, t_params=t_params
+        )
+
+        vals[cp_date_start] = date_start
+        vals[cp_date_end] = date_end
+
+        vals, calendar_level = self._scheduler_work_constrain(
+            task_obj, vals, calendar_level, scheduling_type, t_params
+        )
+
+        if calendar_level:
+            vals["detail_plan"] = calendar_level
+
+        return [self._task_date_update(x_task, task.id, vals) for x_task in tasks]
+
     def _ap_calc_scheduler_recur_work(self, task_id, project, tasks, t_params, revers_step=False):
-        scheduling_type = t_params["scheduling_type"]
-        predecessors = t_params["predecessors_ap"]
+        """Re-propagate everything downstream of ``task_id`` (e.g. after an ALAP
+        task was moved). Kept under its historical name for callers."""
+        return self._ap_propagate(tasks, t_params, seed_ids={task_id})
 
-        task_field = 'task_id'
-        next_task_field = "parent_task_id"
+    # ------------------------------------------------------------------
+    # Dependency graph: topological propagation
+    # ------------------------------------------------------------------
 
-        if scheduling_type == "forward":
-            task_field = "parent_task_id"
-            next_task_field = "task_id"
+    @staticmethod
+    def _ap_topo_order(node_ids, outgoing):
+        """Kahn topological sort.
 
-        next_stack = deque([task_id])
-        visited_ids = set()
+        :param node_ids: iterable of node ids
+        :param outgoing: {node: [successor, ...]} (successors outside
+                         ``node_ids`` are ignored)
+        :returns: (order, cyclic) — ``order`` lists every node that is not on
+                  or behind a cycle, predecessors before successors; ``cyclic``
+                  is the set of nodes that sit ON a cycle (can reach themselves).
+                  Nodes merely downstream of a cycle are in neither.
 
-        _itr = 0
-        while next_stack:
-            current_batch = list(next_stack)
-            next_stack.clear()
-
-            for next_id in current_batch:
-                if next_id in visited_ids:
-                    # Circular dependency detected — mark as loop
-                    tasks = [self._task_date_update(x_task, next_id, {"p_loop": True}) for x_task in tasks]
+        A node reached twice — a diamond A→B→D, A→C→D — is NOT a cycle: it is
+        simply emitted after its last predecessor.
+        """
+        nodes = set(node_ids)
+        in_deg = {n: 0 for n in nodes}
+        for n in nodes:
+            for m in outgoing.get(n, ()):
+                if m in nodes:
+                    in_deg[m] += 1
+        queue = deque(sorted(n for n, k in in_deg.items() if k == 0))
+        order = []
+        while queue:
+            n = queue.popleft()
+            order.append(n)
+            for m in outgoing.get(n, ()):
+                if m not in nodes:
                     continue
+                in_deg[m] -= 1
+                if in_deg[m] == 0:
+                    queue.append(m)
 
-                visited_ids.add(next_id)
+        cyclic = set()
+        leftover = nodes - set(order)
+        for n in leftover:
+            # Does n reach itself through leftover nodes only?
+            seen = set()
+            stack = [m for m in outgoing.get(n, ()) if m in leftover]
+            while stack:
+                m = stack.pop()
+                if m == n:
+                    cyclic.add(n)
+                    break
+                if m in seen:
+                    continue
+                seen.add(m)
+                stack.extend(x for x in outgoing.get(m, ()) if x in leftover)
+        return order, cyclic
 
-                search_objs = filter(lambda x: x[task_field] == next_id, predecessors)
-                search_objs = list(search_objs)
+    def _ap_shift_work_hours(self, task_id, dt, hours):
+        """``dt`` moved by ``hours`` of WORKING time (negative = earlier), on the
+        work calendar of ``task_id``'s project; calendar hours without one."""
+        if not dt or not hours:
+            return dt
+        task = self.env['project.task'].browse(task_id) if task_id else self.env['project.task']
+        if not task:
+            return dt + timedelta(hours=hours)
+        return task._shift_work_hours(dt, hours)
 
-                for predecessor_obj in search_objs:
-                    date_list = self._calc_date_list(scheduling_type, predecessors, tasks, predecessor_obj)
-                    target_id = predecessor_obj[next_task_field]
-                    task_obj = self._task_from_list(tasks, task_id=target_id)
+    def _ap_link_candidate(self, link, source, target, scheduling_type, t_params):
+        """Dates ``target`` must take to satisfy ONE link from ``source``.
 
-                    if task_obj:
-                        vals, calendar_level = self._calc_new_date(
-                            scheduling_type=scheduling_type, predecessor_obj=predecessor_obj,
-                            task_obj=task_obj, date_list=date_list, t_params=t_params
-                        )
+        Forward (early dates; ``source`` is the predecessor):
+            FS: start >= src.end   + lag      SS: start >= src.start + lag
+            FF: end   >= src.end   + lag      SF: end   >= src.start + lag
+        Backward (late dates; ``source`` is the successor, ``target`` the
+        predecessor of the original link):
+            FS: end   <= succ.start - lag     SS: start <= succ.start - lag
+            FF: end   <= succ.end   - lag     SF: start <= succ.end   - lag
 
-                        if task_obj["schedule_mode"] == "auto":
-                            if vals and 'plan_action' not in vals.keys():
-                                vals, calendar_level = self._scheduler_work_constrain(
-                                    task_obj, vals, calendar_level, scheduling_type, t_params
-                                )
-                                if calendar_level:
-                                    vals["detail_plan"] = calendar_level
-                        else:
-                            vals["calc"] = True
+        ``lag_hours`` is the REQUIRED gap in working hours (MS Project
+        semantics). Returns ``(vals, calendar_level)`` or ``(None, None)``
+        when the source has no dates to derive from.
+        """
+        link_type = link["type"]
+        lag = link.get("lag_hours") or 0.0
+        if scheduling_type == "forward":
+            s_start, s_end = source.get("soon_date_start"), source.get("soon_date_end")
+            cp_start, cp_end = "soon_date_start", "soon_date_end"
+            anchor = {"FS": s_end, "SS": s_start, "FF": s_end, "SF": s_start}.get(link_type)
+            by_start = link_type in ("FS", "SS")
+            sign = 1
+        else:
+            s_start, s_end = source.get("late_date_start"), source.get("late_date_end")
+            cp_start, cp_end = "late_date_start", "late_date_end"
+            anchor = {"FS": s_start, "SS": s_start, "FF": s_end, "SF": s_end}.get(link_type)
+            by_start = link_type in ("SS", "SF")
+            sign = -1
+        if not anchor:
+            return None, None
+        new_date = self._ap_shift_work_hours(target["id"], anchor, sign * lag)
+        if by_start:
+            direction, date_type = "normal", "date_start"
+        else:
+            direction, date_type = "revers", "date_end"
+        calendar_level, date_start, date_end = self._ap_calc_period(
+            task_obj=target, direction=direction, new_date=new_date, date_type=date_type, t_params=t_params
+        )
+        if not date_start or not date_end:
+            return None, None
+        return {cp_start: date_start, cp_end: date_end}, calendar_level
 
-                        tasks = [self._task_date_update(x_task, target_id, vals) for x_task in tasks]
+    def _ap_propagate(self, tasks, t_params, seed_ids=None):
+        """Schedule every non-root task once, after ALL its predecessors.
 
-                    if target_id not in visited_ids:
-                        next_stack.append(target_id)
+        Tasks are visited in topological order of the link graph (pass
+        direction), and each one takes the tightest of the dates its incoming
+        links require — the latest start in a forward pass, the earliest end in
+        a backward one — so converging paths (diamonds) are handled exactly and
+        independently of traversal order. Only tasks that genuinely sit on a
+        dependency cycle get ``p_loop``.
 
-            _itr = _itr + 1
-            if not next_stack:
-                return tasks
+        :param seed_ids: when given, only tasks downstream of these are
+                         re-scheduled (the seeds themselves keep their dates).
+        """
+        scheduling_type = t_params["scheduling_type"]
+        if scheduling_type == "forward":
+            src_f, dst_f = "parent_task_id", "task_id"
+        elif scheduling_type == "backward":
+            src_f, dst_f = "task_id", "parent_task_id"
+        else:
+            return tasks
 
+        task_map = {t["id"]: t for t in tasks}
+        incoming = {}
+        outgoing = {}
+        for link in t_params["predecessors_ap"]:
+            s, d = link[src_f], link[dst_f]
+            if s in task_map and d in task_map:
+                incoming.setdefault(d, []).append(link)
+                outgoing.setdefault(s, []).append(d)
+
+        order, cyclic = self._ap_topo_order(task_map.keys(), outgoing)
+        for tid in cyclic:
+            task_map[tid]["p_loop"] = True
+            task_map[tid]["calc"] = True
+
+        scope = None
+        if seed_ids is not None:
+            scope = set()
+            stack = [m for s in seed_ids for m in outgoing.get(s, ())]
+            while stack:
+                m = stack.pop()
+                if m in scope or m in seed_ids:
+                    continue
+                scope.add(m)
+                stack.extend(outgoing.get(m, ()))
+
+        pick = max if scheduling_type == "forward" else min
+        key_field = "soon_date_start" if scheduling_type == "forward" else "late_date_end"
+
+        for tid in order:
+            links = incoming.get(tid)
+            if not links:
+                continue
+            if scope is not None and tid not in scope:
+                continue
+            task_obj = task_map[tid]
+            if task_obj["schedule_mode"] != "auto":
+                task_obj["calc"] = True
+                continue
+            candidates = []
+            for link in links:
+                vals, level = self._ap_link_candidate(
+                    link, task_map[link[src_f]], task_obj, scheduling_type, t_params)
+                if vals:
+                    candidates.append((vals, level))
+            if not candidates:
+                continue
+            vals, calendar_level = pick(candidates, key=lambda c: c[0][key_field])
+            vals = dict(vals)
+            vals, calendar_level = self._scheduler_work_constrain(
+                task_obj, vals, calendar_level, scheduling_type, t_params
+            )
+            if calendar_level:
+                vals["detail_plan"] = calendar_level
+            self._task_date_update(task_obj, tid, vals)
         return tasks
 
     def _project_check_date(self, project, scheduling_type):
@@ -444,6 +586,11 @@ class ProjectTaskNativeScheduler(models.Model):
         """
         date_start = project.schedule_start
         date_end = project.schedule_end
+        # schedule_start / schedule_end are scheduler bookkeeping, not user
+        # input: the caller (scheduler_plan) has already checked write access on
+        # the TASKS. project.project is read-only for group_project_user, so a
+        # plain write here made 自動排程 an AccessError for every non-manager.
+        project = project.sudo()
 
         if scheduling_type == "forward":
             pvals = {}
@@ -550,146 +697,6 @@ class ProjectTaskNativeScheduler(models.Model):
                     task_list = search_objs_list[0]
 
         return task_list
-
-    def _calc_date_list(self, scheduling_type, predecessors, tasks, predecessor_obj):
-        date_list = []
-        type_link = predecessor_obj["type"]
-        task_date_obj = 0
-        parent_date_field_1 = 0
-        parent_date_field_2 = 0
-
-        if scheduling_type == "forward":
-            dt_list_task_field = "task_id"
-            dt_list_task_id = predecessor_obj["task_id"]
-            cp_date_start = "soon_date_start"
-            cp_date_end = "soon_date_end"
-
-            if type_link == "FS":
-                task_date_obj = "parent_task_id"
-                parent_date_field_1 = cp_date_end
-                parent_date_field_2 = cp_date_start
-            elif type_link == "SS":
-                task_date_obj = "parent_task_id"
-                parent_date_field_1 = cp_date_start
-                parent_date_field_2 = cp_date_end
-            elif type_link == "FF":
-                task_date_obj = "parent_task_id"
-                parent_date_field_1 = cp_date_end
-                parent_date_field_2 = cp_date_start
-            elif type_link == "SF":
-                task_date_obj = "parent_task_id"
-                parent_date_field_1 = cp_date_start
-                parent_date_field_2 = cp_date_end
-
-        elif scheduling_type == "backward":
-            dt_list_task_field = 'parent_task_id'
-            dt_list_task_id = predecessor_obj["parent_task_id"]
-            cp_date_start = "late_date_start"
-            cp_date_end = "late_date_end"
-
-            if type_link == "FS":
-                task_date_obj = "task_id"
-                parent_date_field_1 = cp_date_start
-                parent_date_field_2 = cp_date_end
-            elif type_link == "SS":
-                task_date_obj = "task_id"
-                parent_date_field_1 = cp_date_start
-                parent_date_field_2 = cp_date_end
-            elif type_link == "FF":
-                task_date_obj = "task_id"
-                parent_date_field_1 = cp_date_end
-                parent_date_field_2 = cp_date_start
-            elif type_link == "SF":
-                task_date_obj = "task_id"
-                parent_date_field_1 = cp_date_end
-                parent_date_field_2 = cp_date_start
-        else:
-            return date_list
-
-        search_date_objs = filter(lambda x: x[dt_list_task_field] == dt_list_task_id and x['type'] == type_link, predecessors)
-        search_date_objs = list(search_date_objs)
-
-        for date_obj in search_date_objs:
-            parent_task = self._task_from_list(tasks, task_id=date_obj[task_date_obj])
-
-            if parent_task and parent_date_field_1 and parent_task[parent_date_field_1]:
-                parent_date = parent_task[parent_date_field_1]
-
-                if date_obj["lag_hours"] != 0 and parent_date and parent_task[parent_date_field_2]:
-                    parent_date_two = parent_task[parent_date_field_2]
-                    parent_date = self._predecessor_lag_timedelta(
-                        parent_date, date_obj["lag_hours"], parent_date_two
-                    )
-                date_list.append(parent_date)
-
-        return date_list
-
-    def _calc_new_date(self, scheduling_type, predecessor_obj, task_obj, date_list, t_params):
-        new_date = cp_date_start = cp_date_end = direction = date_type = False
-        vals = {}
-        calendar_level = []
-        type_link = predecessor_obj["type"]
-
-        if date_list:
-            if scheduling_type == "forward":
-                cp_date_start = "soon_date_start"
-                cp_date_end = "soon_date_end"
-
-                if type_link == "FS":
-                    new_date = max(date_list)
-                    date_type = "date_start"
-                    direction = "normal"
-                if type_link == "SS":
-                    new_date = min(date_list)
-                    date_type = "date_start"
-                    direction = "normal"
-                if type_link == "FF":
-                    new_date = max(date_list)
-                    date_type = "date_end"
-                    direction = "revers"
-                if type_link == "SF":
-                    new_date = min(date_list)
-                    date_type = "date_end"
-                    direction = "revers"
-
-            elif scheduling_type == "backward":
-                cp_date_start = "late_date_start"
-                cp_date_end = "late_date_end"
-
-                if type_link == "FS":
-                    new_date = min(date_list)
-                    date_type = "date_end"
-                    direction = "revers"
-                if type_link == "SS":
-                    new_date = max(date_list)
-                    date_type = "date_start"
-                    direction = "normal"
-                if type_link == "FF":
-                    new_date = max(date_list)
-                    date_type = "date_end"
-                    direction = "revers"
-                if type_link == "SF":
-                    new_date = max(date_list)
-                    date_type = "date_start"
-                    direction = "normal"
-
-        if new_date:
-            calendar_level, date_start, date_end = self._ap_calc_period(
-                task_obj=task_obj, direction=direction, new_date=new_date, date_type=date_type, t_params=t_params, cal_value=None
-            )
-            vals[cp_date_start] = date_start
-            vals[cp_date_end] = date_end
-        else:
-            vals['plan_action'] = True
-
-        return vals, calendar_level
-
-    def _predecessor_lag_timedelta(self, parent_date, lag_hours, parent_date_two, plan_type='forward'):
-        if plan_type == 'backward':
-            lag_hours = lag_hours * -1
-
-        diff = timedelta(hours=lag_hours)
-        return parent_date + diff
 
     def _scheduler_work_constrain(self, task_obj, vals, calendar_level, scheduling_type, t_params):
         """Override a task's link-derived schedule (``vals``) with its date

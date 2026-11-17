@@ -5,3 +5,4 @@ from . import test_static_imports
 from . import test_report_colors
 from . import test_scss_classes
 from . import test_scheduling
+from . import test_dependency_graph

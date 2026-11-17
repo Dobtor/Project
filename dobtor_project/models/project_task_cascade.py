@@ -56,8 +56,9 @@ class ProjectTaskNativeCascade(models.Model):
     def _get_ancestor_fs_min_start(self, task):
         """Get the strictest predecessor boundary for a task's start date,
         walking up the full ancestor chain. Considers both FS and SS types:
-        - FS: target.start >= source.end
-        - SS: target.start >= source.start
+        - FS: target.start >= source.end + lag
+        - SS: target.start >= source.start + lag
+        (lag in working hours, see ``_shift_work_hours``)
         Returns the latest boundary date, or False if unconstrained.
         """
         fs_min = False
@@ -74,6 +75,8 @@ class ProjectTaskNativeCascade(models.Model):
                     boundary = src.summary_date_end if src.child_ids else src.date_end
                 elif pred.type == 'SS':
                     boundary = src.summary_date_start if src.child_ids else src.date_start
+                if boundary and pred.lag_hours:
+                    boundary = current._shift_work_hours(boundary, pred.lag_hours)
                 if boundary and (not fs_min or boundary > fs_min):
                     fs_min = boundary
             current = current.parent_id
@@ -248,16 +251,19 @@ class ProjectTaskNativeCascade(models.Model):
         return task_diff
 
     def _gesture_result(self, tasks, snapshot):
-        """Full gantt gesture payload: moved tasks, their ancestors' rolled-up
-        hours, and every lag the move invalidated."""
+        """Full gantt gesture payload: moved tasks and their ancestors' rolled-up
+        hours.
+
+        ``predecessors`` is kept in the payload for wire compatibility but is
+        always empty: ``lag_hours`` is the REQUIRED gap the user set on a link
+        (MS Project semantics), not a readout of the current gap, so no gesture
+        rewrites it any more."""
         task_diff = self._gesture_diff(tasks, snapshot)
-        affected_ids = list(task_diff.keys())
-        pred_diff = self._cascade_recalc_lags(affected_ids) if affected_ids else {}
         self._add_ancestor_hours_to_diff(task_diff)
-        return {'tasks': task_diff, 'predecessors': pred_diff}
+        return {'tasks': task_diff, 'predecessors': {}}
 
     def action_move_and_cascade(self, vals=None, shift_hours=None):
-        """Single-RPC: write → FS cascade → recalc lags → return diff.
+        """Single-RPC: write → dependency cascade (honouring lag) → return diff.
 
         :param vals: {field: value} to write (leaf drag/resize)
         :param shift_hours: float hours to shift self + descendants (parent drag)
@@ -565,7 +571,7 @@ class ProjectTaskNativeCascade(models.Model):
 
                 if is_planning:
                     push_amount = self._calc_planning_push(
-                        current, target, dep_type)
+                        current, target, dep_type, lag=pred.lag_hours or 0.0)
                     if push_amount is None or push_amount <= 0:
                         continue
                     # FS/SS push start, FF/SF push end — both shift the leaf's
@@ -581,7 +587,7 @@ class ProjectTaskNativeCascade(models.Model):
                     moved = True
                 else:
                     push_result = self._calc_scheduled_push(
-                        current, target, dep_type)
+                        current, target, dep_type, lag=pred.lag_hours or 0.0)
                     if push_result is None:
                         continue
                     new_start, new_end = push_result
@@ -634,9 +640,12 @@ class ProjectTaskNativeCascade(models.Model):
             ))
         )
 
-    def _calc_planning_push(self, source, target, dep_type):
+    def _calc_planning_push(self, source, target, dep_type, lag=0.0):
         """Calculate push amount (hours) for planning mode.
         Returns positive hours to push, or None if no push needed.
+
+        The planning axis is already in working hours, so ``lag`` (the
+        required gap, working hours) adds directly.
         """
         src_start = source._plan_effective_start() if source.child_ids else (source.plan_offset or 0)
         src_end = source._plan_effective_end() if source.child_ids else ((source.plan_offset or 0) + (source.plan_duration or 0))
@@ -644,30 +653,31 @@ class ProjectTaskNativeCascade(models.Model):
         tgt_end = target._plan_effective_end() if target.child_ids else ((target.plan_offset or 0) + (target.plan_duration or 0))
 
         if dep_type == 'FS':
-            # source.end > target.start → push start to source.end
-            if tgt_start >= src_end:
-                return None
-            return src_end - tgt_start
+            # target.start >= source.end + lag
+            needed = src_end + lag - tgt_start
         elif dep_type == 'SS':
-            # source.start > target.start → push start to source.start
-            if tgt_start >= src_start:
-                return None
-            return src_start - tgt_start
+            # target.start >= source.start + lag
+            needed = src_start + lag - tgt_start
         elif dep_type == 'FF':
-            # source.end > target.end → push end to source.end (preserve duration)
-            if tgt_end >= src_end:
-                return None
-            return src_end - tgt_end
+            # target.end >= source.end + lag (duration preserved)
+            needed = src_end + lag - tgt_end
         elif dep_type == 'SF':
-            # source.start > target.end → push end to source.start (preserve duration)
-            if tgt_end >= src_start:
-                return None
-            return src_start - tgt_end
-        return None
+            # target.end >= source.start + lag (duration preserved)
+            needed = src_start + lag - tgt_end
+        else:
+            return None
+        if needed <= 1e-9:
+            return None
+        return needed
 
-    def _calc_scheduled_push(self, source, target, dep_type):
+    def _calc_scheduled_push(self, source, target, dep_type, lag=0.0):
         """Calculate push result for scheduled mode.
         Returns (new_start, new_end) tuple, or None if no push needed.
+
+        ``lag`` is the link's REQUIRED gap in working hours (negative = lead):
+        FS start >= src.end + lag, SS start >= src.start + lag, FF end >=
+        src.end + lag, SF end >= src.start + lag. The boundary is computed on
+        the target's work calendar, so a 1-day lag skips nights and weekends.
 
         For a LEAF target the new end is re-derived from ``plan_duration``
         through the work calendar (start snapped into working time), so the
@@ -699,87 +709,40 @@ class ProjectTaskNativeCascade(models.Model):
                     new_end, target.plan_duration), new_end)
             return (new_end - dur, new_end)
 
+        def _bound(dt):
+            return target._shift_work_hours(dt, lag) if dt and lag else dt
+
         if dep_type == 'FS':
-            if not src_end or tgt_start >= src_end:
+            req = _bound(src_end)
+            if not req or tgt_start >= req:
                 return None
-            return _from_start(src_end)
+            return _from_start(req)
         elif dep_type == 'SS':
-            if not src_start or tgt_start >= src_start:
+            req = _bound(src_start)
+            if not req or tgt_start >= req:
                 return None
-            return _from_start(src_start)
+            return _from_start(req)
         elif dep_type == 'FF':
-            if not src_end or tgt_end >= src_end:
+            req = _bound(src_end)
+            if not req or tgt_end >= req:
                 return None
-            return _from_end(src_end)
+            return _from_end(req)
         elif dep_type == 'SF':
-            if not src_start or tgt_end >= src_start:
+            req = _bound(src_start)
+            if not req or tgt_end >= req:
                 return None
-            return _from_end(src_start)
+            return _from_end(req)
         return None
 
     def _cascade_recalc_lags(self, affected_ids):
-        """Recalculate lag_hours for all dependency types connected to affected tasks."""
-        Pred = self.env['project.task.predecessor']
-        preds = Pred.search([
-            '|', ('task_id', 'in', affected_ids),
-            ('parent_task_id', 'in', affected_ids)])
+        """Deprecated no-op, kept for callers in other modules.
 
-        pred_diff = {}
-        for pred in preds:
-            src = pred.parent_task_id
-            tgt = pred.task_id
-            dep_type = pred.type
-            # Same planning-mode test the cascade uses, so a SUMMARY task with
-            # no dates of its own (its children carry the plan) is recognised
-            # here too; the narrower "not date_start and plan_duration > 0" test
-            # sent it down the scheduled branch, which then bailed out on the
-            # missing dates and left the lag stale.
-            is_plan = self._is_planning_mode(src)
-
-            if is_plan:
-                src_start_h = src._plan_effective_start() if src.child_ids else (src.plan_offset or 0)
-                src_end_h = src._plan_effective_end() if src.child_ids else ((src.plan_offset or 0) + (src.plan_duration or 0))
-                tgt_start_h = tgt._plan_effective_start() if tgt.child_ids else (tgt.plan_offset or 0)
-                tgt_end_h = tgt._plan_effective_end() if tgt.child_ids else ((tgt.plan_offset or 0) + (tgt.plan_duration or 0))
-                if dep_type == 'FS':
-                    new_lag = tgt_start_h - src_end_h
-                elif dep_type == 'SS':
-                    new_lag = tgt_start_h - src_start_h
-                elif dep_type == 'FF':
-                    new_lag = tgt_end_h - src_end_h
-                elif dep_type == 'SF':
-                    new_lag = tgt_end_h - src_start_h
-                else:
-                    continue
-            else:
-                s_start = src.summary_date_start if src.child_ids else src.date_start
-                s_end = src.summary_date_end if src.child_ids else src.date_end
-                t_start = tgt.summary_date_start if tgt.child_ids else tgt.date_start
-                t_end = tgt.summary_date_end if tgt.child_ids else tgt.date_end
-                if dep_type == 'FS':
-                    if not s_end or not t_start:
-                        continue
-                    new_lag = (t_start - s_end).total_seconds() / 3600.0
-                elif dep_type == 'SS':
-                    if not s_start or not t_start:
-                        continue
-                    new_lag = (t_start - s_start).total_seconds() / 3600.0
-                elif dep_type == 'FF':
-                    if not s_end or not t_end:
-                        continue
-                    new_lag = (t_end - s_end).total_seconds() / 3600.0
-                elif dep_type == 'SF':
-                    if not s_start or not t_end:
-                        continue
-                    new_lag = (t_end - s_start).total_seconds() / 3600.0
-                else:
-                    continue
-
-            if abs(new_lag - (pred.lag_hours or 0)) > 0.001:
-                pred.lag_hours = new_lag
-                pred_diff[pred.id] = {'lag_hours': new_lag}
-
-        return pred_diff
+        ``lag_hours`` used to be overwritten with the measured gap after every
+        gesture, which threw away what the user typed (an 8 h FS lag became 0
+        the moment anything moved; a freshly drawn link got the gap it happened
+        to span). It is now the REQUIRED gap and only the user changes it.
+        """
+        return {}
 
     @api.model
     def action_batch_resequence(self, task_updates, milestone_updates=None, project_id=None):

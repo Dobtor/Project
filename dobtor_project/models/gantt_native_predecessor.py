@@ -22,7 +22,11 @@ class GanttNativePredecessor(models.AbstractModel):
         default='FS'
     )
 
-    lag_hours = fields.Float(string='延遲(小時)', default=0.0)
+    lag_hours = fields.Float(
+        string='延遲(小時)', default=0.0,
+        help='後續任務與前置任務之間「至少」要間隔的工作小時數（負值為提前）。'
+             '排程與連鎖推移都會遵守此間隔，且不會因拖曳而被改寫。',
+    )
 
     enable_blocking = fields.Boolean(
         string='啟用阻擋',
