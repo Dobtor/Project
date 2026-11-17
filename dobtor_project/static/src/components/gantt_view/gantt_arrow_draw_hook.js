@@ -260,10 +260,58 @@ export function useGanttArrowDraw(params) {
         return [...candidates].find(p => p.getAttribute("data-pred-id") === predId) || null;
     }
 
+    /**
+     * The arrow SVG sits UNDER the timeline rows (it must: the rows carry the
+     * bars, whose handles and connector dots have to win), so a click on a
+     * link lands on the row, never on the path. Hit-test the links' wide
+     * transparent stroke geometrically instead.
+     */
+    function _arrowAtPoint(ev) {
+        const timelineEl = params.getTimelineEl();
+        if (!timelineEl) return null;
+        if (ev.target.closest?.(".o_gantt_bar, .o_gantt_connector")) return null;
+        for (const hit of timelineEl.querySelectorAll(".o_gantt_arrow_hitarea")) {
+            const ctm = hit.getScreenCTM?.();
+            if (!ctm || typeof hit.isPointInStroke !== "function") continue;
+            const svgEl = hit.ownerSVGElement;
+            if (!svgEl) continue;
+            const screenPt = svgEl.createSVGPoint();
+            screenPt.x = ev.clientX;
+            screenPt.y = ev.clientY;
+            const pt = screenPt.matrixTransform(ctm.inverse());
+            if (hit.isPointInStroke(pt)) {
+                return _visibleArrowFor(hit);
+            }
+        }
+        return null;
+    }
+
+    function onTimelineClickCapture(ev) {
+        if (ev.target.closest?.(".o_gantt_arrow, .o_gantt_arrow_hitarea")) return;
+        const path = _arrowAtPoint(ev);
+        if (!path) return;
+        // Consume the click: it selects the link, not the row behind it.
+        ev.stopPropagation();
+        _selectArrow(path);
+    }
+
+    function onTimelineContextMenuCapture(ev) {
+        if (ev.target.closest?.(".o_gantt_arrow, .o_gantt_arrow_hitarea")) return;
+        const path = _arrowAtPoint(ev);
+        if (!path) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        const pathId = path.id || path.getAttribute("data-pred-id");
+        if (pathId) _showDeleteMenu(ev.clientX, ev.clientY, pathId);
+    }
+
     function onArrowClick(ev) {
         const path = _visibleArrowFor(ev.target);
         if (!path) return;
+        _selectArrow(path);
+    }
 
+    function _selectArrow(path) {
         // Toggle selection on the arrow
         const wasSelected = path.classList.contains("o_gantt_arrow_selected");
         // Deselect all first
@@ -283,6 +331,7 @@ export function useGanttArrowDraw(params) {
     // from.
     function onDocPointerDown(ev) {
         if (ev.target.closest?.(".o_gantt_arrow, .o_gantt_arrow_hitarea, .modal")) return;
+        if (_arrowAtPoint(ev)) return;
         document.querySelectorAll(".o_gantt_arrow_selected").forEach(
             el => el.classList.remove("o_gantt_arrow_selected")
         );
@@ -346,6 +395,8 @@ export function useGanttArrowDraw(params) {
         const el = params.getTimelineEl();
         if (el) {
             el.addEventListener("pointerdown", onPointerDown);
+            el.addEventListener("click", onTimelineClickCapture, true);
+            el.addEventListener("contextmenu", onTimelineContextMenuCapture, true);
         }
 
         // Arrow click/contextmenu on SVG
@@ -361,6 +412,8 @@ export function useGanttArrowDraw(params) {
         const el = params.getTimelineEl();
         if (el) {
             el.removeEventListener("pointerdown", onPointerDown);
+            el.removeEventListener("click", onTimelineClickCapture, true);
+            el.removeEventListener("contextmenu", onTimelineContextMenuCapture, true);
         }
         const arrowSvg = el?.querySelector(".o_gantt_arrow_container");
         if (arrowSvg) {
