@@ -195,6 +195,16 @@ class ProjectTaskNative(models.Model):
     )
     _progress_manual = fields.Float(string="手動進度", default=0)
 
+    # 回報進度（project.task.progress.report）：最後一次回報的說明與時間；週會用「超過 7 天沒回報」篩選
+    progress_note = fields.Char(string="最後回報", copy=False)
+    progress_date = fields.Datetime(string="最後回報時間", copy=False)
+
+    def action_open_progress_report(self):
+        self.ensure_one()
+        action = self.env['ir.actions.act_window']._for_xml_id('dobtor_project.action_task_progress_report')
+        action['context'] = {'default_task_id': self.id}
+        return action
+
     progress = fields.Float(
         string="進度",
         compute='_compute_progress',

@@ -14,3 +14,4 @@ access_project_baseline_user,project.baseline.user,model_project_baseline,projec
 access_project_baseline_manager,project.baseline.manager,model_project_baseline,project.group_project_manager,1,1,1,1
 access_project_baseline_line_user,project.baseline.line.user,model_project_baseline_line,project.group_project_user,1,0,0,0
 access_project_baseline_line_manager,project.baseline.line.manager,model_project_baseline_line,project.group_project_manager,1,1,1,1
+access_project_task_progress_report_user,project.task.progress.report.user,model_project_task_progress_report,project.group_project_user,1,1,1,0

@@ -28,7 +28,7 @@ Migrated from Odoo 12 modules:
 - project_native_report
     """,
     "category": "Project",
-    "version": "18.0.1.3.0",
+    "version": "18.0.1.4.0",
     "author": "Dobtor S.I.",
     "license": "OPL-1",
     "website": "https://www.dobtor.com",
@@ -46,6 +46,7 @@ Migrated from Odoo 12 modules:
         "views/project_task_resource_views.xml",
         "views/resource_views.xml",
         "wizard/project_exchange_views.xml",
+        "wizard/task_progress_report_views.xml",
         "report/project_gantt_report.xml",
     ],
     "assets": {

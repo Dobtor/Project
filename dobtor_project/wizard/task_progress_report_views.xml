@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <record id="view_task_progress_report_form" model="ir.ui.view">
+        <field name="name">project.task.progress.report.form</field>
+        <field name="model">project.task.progress.report</field>
+        <field name="arch" type="xml">
+            <form string="回報進度">
+                <field name="task_id" invisible="1"/>
+                <field name="project_id" invisible="1"/>
+                <field name="progress_mode" invisible="1"/>
+                <group>
+                    <field name="progress_before" widget="progressbar"/>
+                    <field name="progress" widget="progressbar" options="{'editable': true}"
+                           readonly="progress_mode == 'timesheet'"/>
+                    <div colspan="2" class="text-muted" invisible="progress_mode != 'timesheet'">
+                        這個專案的進度依工時自動計算，這裡只記說明。
+                    </div>
+                    <field name="note" placeholder="例：權限規則改完，剩緊急停用開關"/>
+                    <field name="stage_id" options="{'no_create': True}"/>
+                </group>
+                <footer>
+                    <button name="action_confirm" type="object" string="回報" class="btn-primary" data-hotkey="q"/>
+                    <button string="取消" special="cancel" class="btn-secondary" data-hotkey="x"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+
+    <record id="action_task_progress_report" model="ir.actions.act_window">
+        <field name="name">回報進度</field>
+        <field name="res_model">project.task.progress.report</field>
+        <field name="view_mode">form</field>
+        <field name="target">new</field>
+    </record>
+</odoo>

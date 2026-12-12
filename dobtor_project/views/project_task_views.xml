@@ -11,6 +11,12 @@
             <field name="priority">20</field>
             <field name="arch" type="xml">
 
+                <!-- 回報進度：填百分比＋一句說明，留在 chatter -->
+                <xpath expr="//header" position="inside">
+                    <button name="action_open_progress_report" type="object" string="回報進度"
+                            class="btn-secondary" invisible="not id or not project_id"/>
+                </xpath>
+
                 <!-- Add Gantt date fields to main form area (before notebook) -->
                 <xpath expr="//field[@name='tag_ids']/parent::group" position="after">
                     <group name="gantt_dates" col="4" invisible="not project_id">
@@ -22,6 +28,10 @@
                         <field name="allocated_hours" widget="float_time"
                                invisible="progress_mode != 'timesheet'"/>
                         <field name="progress_mode" invisible="1"/>
+                    </group>
+                    <group name="progress_last_report" col="4" invisible="not progress_date">
+                        <field name="progress_note" readonly="1"/>
+                        <field name="progress_date" readonly="1"/>
                     </group>
                 </xpath>
 
@@ -179,7 +189,23 @@
                     <field name="date_start" optional="hide"/>
                     <field name="duration" widget="float_time" optional="hide"/>
                     <field name="schedule_mode" optional="hide"/>
+                    <field name="progress_date" string="最後回報" widget="remaining_days" optional="show"/>
+                    <field name="progress_note" optional="hide"/>
                 </xpath>
+            </field>
+        </record>
+
+        <!-- 週會用：超過 7 天沒回報進度的未結任務 -->
+        <record id="view_task_search_progress_report" model="ir.ui.view">
+            <field name="name">project.task.search.progress.report</field>
+            <field name="model">project.task</field>
+            <field name="inherit_id" ref="project.view_task_search_form"/>
+            <field name="arch" type="xml">
+                <filter name="my_tasks" position="before">
+                    <filter string="超過 7 天沒回報" name="progress_stale"
+                            domain="[('state', 'not in', ['1_done', '1_canceled']), '|', ('progress_date', '=', False), ('progress_date', '&lt;', (context_today() - relativedelta(days=7)).strftime('%Y-%m-%d'))]"/>
+                    <separator/>
+                </filter>
             </field>
         </record>
 
