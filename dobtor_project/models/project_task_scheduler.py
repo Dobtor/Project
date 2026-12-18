@@ -595,7 +595,9 @@ class ProjectTaskNativeScheduler(models.Model):
         if scheduling_type == "forward":
             pvals = {}
             if not date_start:
-                date_start = fields.Datetime.now()
+                # Already dated: schedule from where the chart starts instead of
+                # dragging the whole project to today.
+                date_start = project._first_task_date() or fields.Datetime.now()
                 pvals['schedule_start'] = date_start
             pvals['schedule_end'] = date_end = None
             project.write(pvals)

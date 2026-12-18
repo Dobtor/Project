@@ -498,20 +498,9 @@ export class GanttRenderer extends Component {
         return this.cellWidths[this.props.scale] || 40;
     }
 
-    /**
-     * Whether all groups are in planning mode (no schedule_start).
-     */
+    /** Whether the chart is drawn on the planning axis. */
     get isPlanningMode() {
-        const groups = this.props.model.data?.groups || [];
-        // The project metadata is authoritative — but it is fetched after the
-        // first paint, so until it lands the rows are asked instead. Without
-        // that fallback the first frame lays T+0 dates out on the work calendar
-        // (2000-01-01 is a Saturday: every bar collapses) before snapping into
-        // place a moment later.
-        if (groups.length > 0 && groups.some(g => g._isPlanningMode !== undefined)) {
-            return groups.every(g => g._isPlanningMode);
-        }
-        return this.props.model.isPlanningChart?.() ?? false;
+        return this.props.model.isPlanningChart();
     }
 
     get _allColumns() {
@@ -2830,7 +2819,7 @@ export class GanttRenderer extends Component {
         // Determine hours per day:
         // - Planning mode (virtual dates): use project calendar hours_per_day (default 8)
         // - Normal mode: use calendarInfo hours_per_day (default 24 for continuous)
-        const isPlanningMode = record._isVirtualDates;
+        const isPlanningMode = record._isVirtualDates || record._isUndated;
         const calendarHpd = this.props.model.data?.calendarInfo?.hours_per_day;
         const hpd = isPlanningMode 
             ? (calendarHpd || 8)   // Planning mode: 8 hours/day default (working day)
@@ -3124,7 +3113,13 @@ export class GanttRenderer extends Component {
         }
         const start = group._projectDateStart;
         const end = group._projectDateEnd;
-        if (!start && !end) return "";
+        if (!start && !end) {
+            // Never scheduled, but its tasks are dated: show their span.
+            if (!group._firstTaskDate) return "";
+            const [from, to] = [group._firstTaskDate, group._lastTaskDate]
+                .map(dt => this._zoned(dt).toFormat("M/d"));
+            return `${from} - ${to}`;
+        }
         // date_start / date are Date strings "YYYY-MM-DD"
         const fmtDate = (d) => {
             if (!d) return "";
@@ -3142,8 +3137,15 @@ export class GanttRenderer extends Component {
         const start = group._projectDateStart;
         const end = group._projectDateEnd;
         // Parse "YYYY-MM-DD" strings to Luxon DateTime (or null)
-        const startDt = start ? DateTime.fromISO(start) : DateTime.now();
-        const endDt = end ? DateTime.fromISO(end) : startDt.plus({ months: 1 });
+        // A project dated only by its tasks opens on their span, and closing the
+        // picker untouched must not reschedule it (see _onDateRangePopoverClose).
+        const taskSpan = !start && !end && !group._scheduleStart && group._firstTaskDate
+            ? [this._zoned(group._firstTaskDate), this._zoned(group._lastTaskDate)] : null;
+        const startDt = taskSpan ? taskSpan[0]
+            : start ? DateTime.fromISO(start) : DateTime.now();
+        const endDt = taskSpan ? taskSpan[1]
+            : end ? DateTime.fromISO(end) : startDt.plus({ months: 1 });
+        this._datePickerTaskSpan = taskSpan && taskSpan.map(dt => dt.toFormat("yyyy-MM-dd"));
         this._datePickerGroup = group;
         this._datePickerProps.value = markRaw([startDt, endDt]);
         this._datePickerProps.focusedDateIndex = 0;
@@ -3167,6 +3169,10 @@ export class GanttRenderer extends Component {
         // Skip if unchanged
         if (startStr === (group._projectDateStart || false) &&
             endStr === (group._projectDateEnd || false)) {
+            return;
+        }
+        const taskSpan = this._datePickerTaskSpan;
+        if (taskSpan && startStr === taskSpan[0] && endStr === taskSpan[1]) {
             return;
         }
         const groupModel = this.props.archInfo.mainGroupModel;

@@ -217,6 +217,42 @@ class TestPlanningMode(SchedulingCase):
         return self._task(name, project=self.plan_project, hours=hours,
                           schedule_mode="manual", plan_offset=offset)
 
+    def _dated_project(self):
+        """Dates typed in (or set by another module), schedule_start never written."""
+        project = self._project("Dated", schedule_start=False)
+        a = self._task("A", d(3, 8), d(3, 17), project=project, schedule_mode="manual")
+        b = self._task("B", d(4, 8), d(4, 17), project=project, schedule_mode="manual")
+        return project, a, b
+
+    def test_first_task_date(self):
+        project, _a, _b = self._dated_project()
+        self.assertEqual(project._first_task_date(), d(3, 8))
+        self.assertFalse(project.schedule_start, "display only, never stored")
+        self._p("undated", 8)
+        self.assertFalse(self.plan_project._first_task_date())
+
+    def test_clearing_a_dated_project_without_start_keeps_positions(self):
+        project, a, b = self._dated_project()
+        project.action_clear_schedule_dates()
+        self.assertFalse(a.date_start or a.date_end or b.date_start or b.date_end)
+        self.assertEqual((a.plan_offset, b.plan_offset), (0.0, 8.0))
+        self.assertFalse(project._first_task_date(), "back in planning mode")
+
+    def test_scheduling_a_dated_project_starts_at_its_first_task(self):
+        project, a, _b = self._dated_project()
+        self.env["project.task"].scheduler_plan(project.id)
+        self.assertEqual(project.schedule_start, d(3, 8))
+        self.assertEqual(a.date_start, d(3, 8))
+
+    def test_report_uses_the_calendar_for_dated_tasks(self):
+        report = self.env["report.dobtor_project.gantt_report"]
+        project, _a, _b = self._dated_project()
+        rows = report._get_report_values(project.ids)["rows_data"]
+        self.assertIn("11/03", str(rows))
+        self._p("undated", 8)
+        rows = report._get_report_values(self.plan_project.ids)["rows_data"]
+        self.assertIn("T+", str(rows))
+
     def test_planning_tasks_have_no_dates(self):
         t = self._p("A", 0)
         self.assertFalse(t.date_start)

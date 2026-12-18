@@ -278,6 +278,21 @@ class Project(models.Model):
     # Planning Mode: Schedule Start / Clear
     # -------------------------------------------------------------------------
 
+    def _first_task_date(self):
+        """Earliest real task date, or False when every task is undated.
+
+        ``schedule_start`` is only written by the scheduler. A project whose
+        tasks were dated any other way has none, yet it is not in planning mode:
+        this date stands in for it (display and conversions only, never stored).
+        """
+        self.ensure_one()
+        groups = self.env['project.task']._read_group(
+            [('project_id', '=', self.id),
+             '|', ('date_start', '!=', False), ('date_end', '!=', False)],
+            [], ['date_start:min', 'date_end:min'])
+        date_start, date_end = groups[0]
+        return date_start or date_end or False
+
     def action_set_schedule_start(self, date_str):
         """Set schedule_start and trigger forward scheduler.
 
@@ -428,7 +443,9 @@ class Project(models.Model):
             caller wanted the full reset. Both paths now leave one timeline.
         """
         self.ensure_one()
-        schedule_start = self.schedule_start
+        # Without a schedule_start, T+0 is the first task date; skipping the
+        # conversion would clear the dates and pile every task up at T+0.
+        schedule_start = self.schedule_start or self._first_task_date()
 
         if schedule_start:
             self._save_plan_offsets_from_dates(schedule_start)

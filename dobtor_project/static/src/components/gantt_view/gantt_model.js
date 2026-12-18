@@ -3,6 +3,9 @@
 import { Model } from "@web/model/model";
 import { _t } from "@web/core/l10n/translation";
 import { PLANNING_T0 } from "./gantt_utils";
+import {
+    isPlanningChart, isPlanningProject, realDateSpan, settleRow,
+} from "./gantt_timeline";
 
 const { DateTime } = luxon;
 
@@ -190,8 +193,12 @@ export class GanttModel extends Model {
             // Mark parents whose children are already present as loaded
             this._markLoadedParents();
 
-            this._calculateTimeRange();
+            // Which timeline each project is on has to be known before the range
+            // is computed, or undated rows would stretch it back to T+0.
             this._groupRecords();
+            await this._loadGroupMetadata();
+            this._settleRows(this.data.records);
+            this._calculateTimeRange();
             // Everything below depends only on the loaded tasks / groups, not on
             // each other, so it goes out as ONE parallel round-trip instead of
             // calendar → milestones → the rest (three sequential waits).
@@ -200,14 +207,13 @@ export class GanttModel extends Model {
                 this._loadResourceBars(),
                 this._loadTaskInfos(),
                 this._loadGhostBars(),
-                this._loadGroupAvatars(),
                 this._loadCalendarInfo(),
                 this._loadMilestones(),
                 this._loadWbsCodes(context),
             ]);
             const labels = [
                 _t("前置關聯"), _t("資源列"), _t("任務資訊"),
-                _t("Ghost 列"), _t("群組頭像"), _t("工作行事曆"), _t("里程碑"),
+                _t("Ghost 列"), _t("工作行事曆"), _t("里程碑"),
                 _t("WBS 編號"),
             ];
             this._computeMilestonePositions();
@@ -338,6 +344,9 @@ export class GanttModel extends Model {
                 _showLabel: Boolean(record[onGanttField]),
                 _scheduleMode: record[scheduleModeField] || "manual",
             };
+            // What is stored, before planning rows get their T+0 stand-ins.
+            processed._realStart = processed._dateStart;
+            processed._realEnd = processed._dateEnd;
 
             // Parse plan_duration and plan_offset
             processed._planDuration = Number(record[planDurationField]) || 0;
@@ -561,6 +570,7 @@ export class GanttModel extends Model {
 
         // Add to the correct group(s)
         this._assignRecordsToGroups(newRecords);
+        this._settleRows(newRecords);
 
         // Mark this parent and any fully-loaded sub-parents
         this._childrenLoadedSet.add(parentId);
@@ -611,6 +621,8 @@ export class GanttModel extends Model {
                     fold: false,
                     _isGroup: true,
                 };
+                this._setGroupTimeline(group, null, realDateSpan(
+                    newRecords.filter(r => r[groupField]?.[0] === groupId)));
                 this.data.groups.push(group);
                 this._groupMap.set(groupId, group);
             }
@@ -715,27 +727,16 @@ export class GanttModel extends Model {
      * stretched the axis from the virtual origin to the real calendar: a quarter
      * of a century of empty columns, which is the "thousands of days" blow-up.
      *
-     * So: decide the timeline from the rows that carry the flag (tasks), then
+     * So: decide the timeline from the projects (see isPlanningChart), then
      * treat anything far outside it as an outlier to be left out of the range.
      */
     /**
      * Whether the chart is drawn on the planning axis (positions in planned
-     * hours from T+0) rather than on the calendar.
-     *
-     * ONE definition, deliberately tolerant: a project whose data got mixed —
-     * the very case that used to blow the range up — is still a planning chart,
-     * and must keep being drawn as one. A strict "every row is virtual" test
-     * would flip a polluted planning project onto the calendar axis, where its
-     * T+0 dates land in the year 2000 and every bar collapses.
+     * hours from T+0) rather than on the calendar. ONE definition, shared by the
+     * model, the renderer and the overlays — see gantt_timeline.js.
      */
     isPlanningChart() {
-        const tasks = this.data.records.filter(r => !r._isMilestoneRecord);
-        const virtual = tasks.filter(r => r._isVirtualDates);
-        if (!virtual.length) return false;
-        const dated = tasks.filter(
-            r => (r._dateStart && r._dateStart.isValid) || (r._dateEnd && r._dateEnd.isValid));
-        // Mixed but mostly real → a scheduled chart with leftovers.
-        return virtual.length * 2 >= dated.length;
+        return isPlanningChart(this.data.groups);
     }
 
     _virtualTimelineWindow() {
@@ -854,13 +855,16 @@ export class GanttModel extends Model {
                     records: [],
                     fold: false,
                     _isGroup: true,
-                    _isPlanningMode: false,
                 });
             }
             groups.get(groupId).records.push(record);
         }
 
         this.data.groups = Array.from(groups.values());
+        // Provisional, from the rows alone; _loadGroupMetadata settles it.
+        for (const group of this.data.groups) {
+            this._setGroupTimeline(group, null, null);
+        }
 
         // Keep _groupMap in sync for early lookups (before _rebuildIndexes)
         this._groupMap = new Map();
@@ -1548,9 +1552,47 @@ export class GanttModel extends Model {
     // Group Avatars (project manager)
     // -------------------------------------------------------------------------
 
-    async _loadGroupAvatars() {
-        // Delegates to _loadGroupMetadata for backwards compatibility
-        return this._loadGroupMetadata();
+    /** Decide the group's mode and the dates its header may show. */
+    _setGroupTimeline(group, meta, span) {
+        const local = realDateSpan(group.records);
+        group._isPlanningMode = isPlanningProject(
+            meta?.schedule_start, span?.start, group.records);
+        // Display only: never written back to the project.
+        group._firstTaskDate = span?.start || local.start;
+        group._lastTaskDate = span?.end || local.end;
+    }
+
+    /** Apply the chart's timeline to freshly processed rows. */
+    _settleRows(records) {
+        const planning = this.isPlanningChart();
+        for (const record of records) {
+            settleRow(record, planning);
+        }
+    }
+
+    /**
+     * Earliest / latest task date of the projects without a schedule_start, over
+     * ALL their tasks: the loaded rows may be filtered or limited.
+     * @returns {Map<number, {start, end}>}
+     */
+    async _loadTaskDateSpans(groupIds) {
+        const spans = new Map();
+        if (!groupIds.length) return spans;
+        const groupField = this.archInfo.mainGroupIdName || "project_id";
+        const startField = this.archInfo.dateStart || "date_start";
+        const stopField = this.archInfo.dateStop || "date_end";
+        const rows = await this.orm.readGroup(
+            this.resModel,
+            [[groupField, "in", groupIds],
+             "|", [startField, "!=", false], [stopField, "!=", false]],
+            [`${startField}:min`, `${stopField}:max`],
+            [groupField]);
+        for (const row of rows) {
+            const start = GanttModel.parseOdooDate(row[startField]);
+            const end = GanttModel.parseOdooDate(row[stopField]);
+            spans.set(row[groupField][0], { start: start || end, end: end || start });
+        }
+        return spans;
     }
 
     async _loadGroupMetadata() {
@@ -1567,6 +1609,8 @@ export class GanttModel extends Model {
             for (const r of results) {
                 metaMap.set(r.id, r);
             }
+            const spans = await this._loadTaskDateSpans(
+                results.filter(r => !r.schedule_start).map(r => r.id));
             for (const group of this.data.groups) {
                 const meta = metaMap.get(group.id);
                 if (!meta) continue;
@@ -1574,7 +1618,7 @@ export class GanttModel extends Model {
                     ? meta.user_id[0] : null;
                 group._scheduleStart = GanttModel.parseOdooDate(meta.schedule_start);
                 group._scheduleEnd = GanttModel.parseOdooDate(meta.schedule_end);
-                group._isPlanningMode = !meta.schedule_start;
+                this._setGroupTimeline(group, meta, spans.get(group.id));
                 group._projectDateStart = meta.date_start || false;
                 group._projectDateEnd = meta.date || false;
             }
@@ -1799,6 +1843,8 @@ export class GanttModel extends Model {
         const projectId = Array.isArray(projectVal)
             ? projectVal[0] : (projectVal || 0);
         const group = this._groupMap.get(projectId);
+        // A planning project on a calendar chart has no date to offer.
+        if (group?._isPlanningMode) return null;
 
         // Try to find the last task end in the same project
         let lastEnd = null;
@@ -2266,6 +2312,12 @@ export class GanttModel extends Model {
             // Place new sibling at the same offset as the reference record
             const planOffsetField = this.archInfo.planOffset || "plan_offset";
             values[planOffsetField] = record._planOffset || 0;
+        } else if (group && !group._scheduleStart && record._dateStart && record._dateEnd) {
+            // Dated tasks but no schedule_start: the server's defaults leave the
+            // new task undated, so it would have no bar next to its sibling.
+            const fmt = (dt) => dt.setZone("utc").toFormat("yyyy-MM-dd HH:mm:ss");
+            values[this.archInfo.dateStart || "date_start"] = fmt(record._dateStart);
+            values[this.archInfo.dateStop || "date_end"] = fmt(record._dateEnd);
         }
 
         const newId = await this.createRecord(values, context);
@@ -2292,6 +2344,7 @@ export class GanttModel extends Model {
         if (!raw || !raw.length) return false;
 
         const processed = this._processRecords(raw);
+        this._settleRows(processed);
         const newRec = processed[0];
 
         // Insert into correct group

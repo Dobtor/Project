@@ -253,8 +253,7 @@ export class GanttController extends Component {
     }
 
     get isPlanningMode() {
-        const groups = this.model.data?.groups || [];
-        return groups.length > 0 && groups.every(g => g._isPlanningMode);
+        return this.model.isPlanningChart();
     }
 
     get pagerText() {

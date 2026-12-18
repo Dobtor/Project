@@ -290,7 +290,9 @@ class GanttReport(models.AbstractModel):
         project = self.env["project.project"].browse(project_id).exists()
         if not project:
             raise UserError(_('找不到專案。'))
-        is_planning = not project.schedule_start
+        # Same rule as the chart (gantt_timeline.js): dated tasks mean a calendar
+        # even when the scheduler never wrote a schedule_start.
+        is_planning = not project.schedule_start and not project._first_task_date()
 
         # Planning mode: sort by plan_offset; schedule mode: date_start asc
         # (matches the frontend's initial searchRead order).
