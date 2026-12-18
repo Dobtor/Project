@@ -60,6 +60,131 @@
             <field name="groups" eval="[(4, ref('project.group_project_manager'))]"/>
         </record>
 
+        <!-- These records carry project and task names, so they are readable (and
+             writable, where the access list allows it) exactly when the project or
+             task is: same conditions as the native project.project and project.task
+             rules. Records without a task name nothing. -->
+        <record id="project_task_detail_plan_visibility_rule" model="ir.rule">
+            <field name="name">Project Task Detail Plan: same visibility as the project or task</field>
+            <field name="model_id" ref="model_project_task_detail_plan"/>
+            <field name="domain_force">[
+                '|', ('task_id', '=', False),
+                '|',
+                    '&amp;', ('task_id.project_id', '!=', False),
+                        '|', ('task_id.project_id.privacy_visibility', '!=', 'followers'),
+                             ('task_id.project_id.message_partner_ids', 'in', [user.partner_id.id]),
+                    '|', ('task_id.message_partner_ids', 'in', [user.partner_id.id]),
+                         ('task_id.user_ids', 'in', user.id),
+            ]</field>
+            <field name="groups" eval="[(4, ref('base.group_user'))]"/>
+        </record>
+        <record id="project_task_detail_plan_manager_rule" model="ir.rule">
+            <field name="name">Project Task Detail Plan: project manager sees all project tasks</field>
+            <field name="model_id" ref="model_project_task_detail_plan"/>
+            <field name="domain_force">[
+                '|', ('task_id', '=', False),
+                '|', ('task_id.project_id', '!=', False), ('task_id.user_ids', 'in', user.id),
+            ]</field>
+            <field name="groups" eval="[(4, ref('project.group_project_manager'))]"/>
+        </record>
+
+        <record id="project_task_info_visibility_rule" model="ir.rule">
+            <field name="name">Project Task Info: same visibility as the project or task</field>
+            <field name="model_id" ref="model_project_task_info"/>
+            <field name="domain_force">[
+                '|', ('task_id', '=', False),
+                '|',
+                    '&amp;', ('task_id.project_id', '!=', False),
+                        '|', ('task_id.project_id.privacy_visibility', '!=', 'followers'),
+                             ('task_id.project_id.message_partner_ids', 'in', [user.partner_id.id]),
+                    '|', ('task_id.message_partner_ids', 'in', [user.partner_id.id]),
+                         ('task_id.user_ids', 'in', user.id),
+            ]</field>
+            <field name="groups" eval="[(4, ref('base.group_user'))]"/>
+        </record>
+        <record id="project_task_info_manager_rule" model="ir.rule">
+            <field name="name">Project Task Info: project manager sees all project tasks</field>
+            <field name="model_id" ref="model_project_task_info"/>
+            <field name="domain_force">[
+                '|', ('task_id', '=', False),
+                '|', ('task_id.project_id', '!=', False), ('task_id.user_ids', 'in', user.id),
+            ]</field>
+            <field name="groups" eval="[(4, ref('project.group_project_manager'))]"/>
+        </record>
+
+        <record id="project_task_resource_link_visibility_rule" model="ir.rule">
+            <field name="name">Project Task Resource Link: same visibility as the project or task</field>
+            <field name="model_id" ref="model_project_task_resource_link"/>
+            <field name="domain_force">[
+                '|', ('task_id', '=', False),
+                '|',
+                    '&amp;', ('task_id.project_id', '!=', False),
+                        '|', ('task_id.project_id.privacy_visibility', '!=', 'followers'),
+                             ('task_id.project_id.message_partner_ids', 'in', [user.partner_id.id]),
+                    '|', ('task_id.message_partner_ids', 'in', [user.partner_id.id]),
+                         ('task_id.user_ids', 'in', user.id),
+            ]</field>
+            <field name="groups" eval="[(4, ref('base.group_user'))]"/>
+        </record>
+        <record id="project_task_resource_link_manager_rule" model="ir.rule">
+            <field name="name">Project Task Resource Link: project manager sees all project tasks</field>
+            <field name="model_id" ref="model_project_task_resource_link"/>
+            <field name="domain_force">[
+                '|', ('task_id', '=', False),
+                '|', ('task_id.project_id', '!=', False), ('task_id.user_ids', 'in', user.id),
+            ]</field>
+            <field name="groups" eval="[(4, ref('project.group_project_manager'))]"/>
+        </record>
+
+        <record id="project_baseline_visibility_rule" model="ir.rule">
+            <field name="name">Project Baseline: same visibility as the project or task</field>
+            <field name="model_id" ref="model_project_baseline"/>
+            <field name="domain_force">[
+                '|', ('project_id.privacy_visibility', '!=', 'followers'),
+                     ('project_id.message_partner_ids', 'in', [user.partner_id.id]),
+            ]</field>
+            <field name="groups" eval="[(4, ref('base.group_user'))]"/>
+        </record>
+        <record id="project_baseline_manager_rule" model="ir.rule">
+            <field name="name">Project Baseline: project manager sees all project tasks</field>
+            <field name="model_id" ref="model_project_baseline"/>
+            <field name="domain_force">[(1, '=', 1)
+            ]</field>
+            <field name="groups" eval="[(4, ref('project.group_project_manager'))]"/>
+        </record>
+
+        <!-- The task may have moved to another project since the snapshot. -->
+        <record id="project_baseline_line_visibility_rule" model="ir.rule">
+            <field name="name">Project Baseline Line: same visibility as the project or task</field>
+            <field name="model_id" ref="model_project_baseline_line"/>
+            <field name="domain_force">['&amp;',
+                '|', ('baseline_id.project_id.privacy_visibility', '!=', 'followers'),
+                     ('baseline_id.project_id.message_partner_ids', 'in', [user.partner_id.id]),
+                '|', ('task_id', '=', False),
+                '|',
+                    '&amp;', ('task_id.project_id', '!=', False),
+                        '|', ('task_id.project_id.privacy_visibility', '!=', 'followers'),
+                             ('task_id.project_id.message_partner_ids', 'in', [user.partner_id.id]),
+                    '|', ('task_id.message_partner_ids', 'in', [user.partner_id.id]),
+                         ('task_id.user_ids', 'in', user.id),
+            ]</field>
+            <field name="groups" eval="[(4, ref('base.group_user'))]"/>
+        </record>
+        <record id="project_baseline_line_manager_rule" model="ir.rule">
+            <field name="name">Project Baseline Line: project manager sees all project tasks</field>
+            <field name="model_id" ref="model_project_baseline_line"/>
+            <field name="domain_force">[(1, '=', 1)
+            ]</field>
+            <field name="groups" eval="[(4, ref('project.group_project_manager'))]"/>
+        </record>
+
+        <!-- 回報進度 window: names a task -->
+        <record id="project_task_progress_report_own_rule" model="ir.rule">
+            <field name="name">Project Task Progress Report: own windows only</field>
+            <field name="model_id" ref="model_project_task_progress_report"/>
+            <field name="domain_force">[('create_uid', '=', user.id)]</field>
+        </record>
+
         <!-- Project Task Detail Plan: Multi-company rule -->
         <record id="project_task_detail_plan_multi_company_rule" model="ir.rule">
             <field name="name">Project Task Detail Plan: Multi-company</field>

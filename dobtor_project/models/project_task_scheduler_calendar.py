@@ -87,7 +87,9 @@ class ProjectTaskNativeSchedulerCalendar(models.Model):
         return leave_ids
 
     def add_leave_level(self, cal_id, res_id, leave_ids, task_ids):
-        dp_records = self.env['project.task.detail.plan'].search([
+        # sudo: a resource is just as busy when the other task is confidential;
+        # only its times are used, never the task.
+        dp_records = self.env['project.task.detail.plan'].sudo().search([
             ('resource_id', '=', res_id.id),
             ('task_id', 'not in', task_ids)
         ])

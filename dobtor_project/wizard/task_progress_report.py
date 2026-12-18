@@ -7,7 +7,7 @@
 from markupsafe import Markup, escape
 
 from odoo import _, api, fields, models
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
 
 
 def _pct(value):
@@ -19,8 +19,8 @@ class ProjectTaskProgressReport(models.TransientModel):
     _description = '回報進度'
 
     task_id = fields.Many2one('project.task', string='任務', required=True, ondelete='cascade')
-    project_id = fields.Many2one(related='task_id.project_id')
-    progress_mode = fields.Selection(related='task_id.progress_mode')
+    project_id = fields.Many2one(related='task_id.project_id', related_sudo=False)
+    progress_mode = fields.Selection(related='task_id.progress_mode', related_sudo=False)
     progress_before = fields.Float(string='原進度', readonly=True)
     progress = fields.Float(string='進度')
     note = fields.Char(string='說明', required=True, help='一句話：做到哪、卡在哪、下一步。')
@@ -29,9 +29,36 @@ class ProjectTaskProgressReport(models.TransientModel):
         domain="[('project_ids', 'in', project_id)]")
 
     @api.model
+    def _check_task_access(self, task_ids):
+        """任務名稱是以 sudo 帶出的，填一個編號就讀得到，所以要先確認使用者看得到任務。
+        不用 check_access：開發者模式的錯誤訊息會列出任務名稱。"""
+        tasks = self.env['project.task'].browse([task_id for task_id in task_ids if task_id]).exists()
+        if not tasks.has_access('read'):
+            raise AccessError(_('你沒有權限讀取這個任務。'))
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        self._check_task_access([vals.get('task_id') for vals in vals_list])
+        wizards = super().create(vals_list)
+        self._check_task_access(wizards.sudo().task_id.ids)
+        return wizards
+
+    def write(self, vals):
+        self._check_task_access([vals.get('task_id')])
+        return super().write(vals)
+
+    def onchange(self, values, field_names, fields_spec):
+        # onchange 不經過 create，也不檢查模型的存取權限
+        self.check_access('read' if self else 'create')
+        task = values.get('task_id')
+        self._check_task_access([task.get('id') if isinstance(task, dict) else task])
+        return super().onchange(values, field_names, fields_spec)
+
+    @api.model
     def default_get(self, fields_list):
         res = super().default_get(fields_list)
         task = self.env['project.task'].browse(res.get('task_id') or self.env.context.get('active_id')).exists()
+        self._check_task_access(task.ids)
         if task:
             res.setdefault('task_id', task.id)
             res['progress_before'] = task.progress
