@@ -278,6 +278,16 @@ class Project(models.Model):
     # Planning Mode: Schedule Start / Clear
     # -------------------------------------------------------------------------
 
+    def _task_date_span(self):
+        """(earliest, latest) real task date; (False, False) when all are undated."""
+        self.ensure_one()
+        groups = self.env['project.task']._read_group(
+            [('project_id', '=', self.id),
+             '|', ('date_start', '!=', False), ('date_end', '!=', False)],
+            [], ['date_start:min', 'date_end:min', 'date_start:max', 'date_end:max'])
+        first_start, first_end, last_start, last_end = groups[0]
+        return first_start or first_end or False, last_end or last_start or False
+
     def _first_task_date(self):
         """Earliest real task date, or False when every task is undated.
 
@@ -285,13 +295,52 @@ class Project(models.Model):
         tasks were dated any other way has none, yet it is not in planning mode:
         this date stands in for it (display and conversions only, never stored).
         """
+        return self._task_date_span()[0]
+
+    def _is_planning_project(self, first_task_date=None):
+        """Whether the project is laid out in hours from T+0, not on a calendar.
+
+        The ONE definition, shared by the chart (through
+        :meth:`get_gantt_timeline`), the PDF, the scheduler and "clear dates".
+
+        Without a ``schedule_start`` a project is being planned while nothing is
+        dated, and stays so as long as a task is planned but not dated: one date
+        typed into a plan must not take every other bar away. Every task carries
+        a ``plan_duration`` (24, or one working day, by default), so hours only
+        count when somebody changed them.
+        """
         self.ensure_one()
-        groups = self.env['project.task']._read_group(
-            [('project_id', '=', self.id),
-             '|', ('date_start', '!=', False), ('date_end', '!=', False)],
-            [], ['date_start:min', 'date_end:min'])
-        date_start, date_end = groups[0]
-        return date_start or date_end or False
+        if self.schedule_start:
+            return False
+        if first_task_date is None:
+            first_task_date = self._first_task_date()
+        return not first_task_date or bool(self.env['project.task'].search_count([
+            ('project_id', '=', self.id),
+            ('child_ids', '=', False),
+            ('date_start', '=', False), ('date_end', '=', False),
+            '|', ('plan_offset', '!=', 0),
+                 ('plan_duration', 'not in', self._untouched_plan_durations()),
+        ], limit=1))
+
+    def _untouched_plan_durations(self):
+        """Values ``plan_duration`` has when nobody typed one: the field default
+        and the project's own."""
+        default = self.env['project.task']._fields['plan_duration'].default
+        return [0.0, default(self.env['project.task']) if default else 24.0, self.task_default_duration]
+
+    @api.model
+    def get_gantt_timeline(self, project_ids):
+        """{project id: {planning, start, end}} for projects on one chart, over
+        ALL their tasks: the rows the client loaded may be filtered or limited."""
+        result = {}
+        for project in self.browse(project_ids):
+            start, end = project._task_date_span()
+            result[project.id] = {
+                'planning': project._is_planning_project(start),
+                'start': fields.Datetime.to_string(start) if start else False,
+                'end': fields.Datetime.to_string(end) if end else False,
+            }
+        return result
 
     def action_set_schedule_start(self, date_str):
         """Set schedule_start and trigger forward scheduler.
@@ -443,12 +492,14 @@ class Project(models.Model):
             caller wanted the full reset. Both paths now leave one timeline.
         """
         self.ensure_one()
-        # Without a schedule_start, T+0 is the first task date; skipping the
-        # conversion would clear the dates and pile every task up at T+0.
-        schedule_start = self.schedule_start or self._first_task_date()
-
-        if schedule_start:
-            self._save_plan_offsets_from_dates(schedule_start)
+        if self.schedule_start:
+            self._save_plan_offsets_from_dates(self.schedule_start)
+        elif not self._has_task_plan():
+            # Dated by hand, never planned: T+0 is the first task date. Skipping
+            # the conversion would pile every task up at T+0.
+            first_task_date = self._first_task_date()
+            if first_task_date:
+                self._save_plan_offsets_from_dates(first_task_date, keep_typed_hours=True)
 
         self.write({'schedule_start': False, 'schedule_end': False})
 
@@ -470,7 +521,14 @@ class Project(models.Model):
             })
         return True
 
-    def _save_plan_offsets_from_dates(self, schedule_start):
+    def _has_task_plan(self):
+        """Whether any task was already placed on the T+0 axis, dated or not.
+        Those positions are the user's plan and are not recomputed."""
+        self.ensure_one()
+        return bool(self.env['project.task'].search_count([
+            ('project_id', '=', self.id), ('child_ids', '=', False), ('plan_offset', '!=', 0)], limit=1))
+
+    def _save_plan_offsets_from_dates(self, schedule_start, keep_typed_hours=False):
         """Compute plan_offset and plan_duration from real dates.
 
         Called before clearing task dates so that planning mode
@@ -479,7 +537,11 @@ class Project(models.Model):
         When the project has a resource calendar enabled, offset and
         duration are stored in **working hours** (using the calendar).
         Otherwise falls back to elapsed (calendar) hours.
+
+        :param keep_typed_hours: leave a ``plan_duration`` somebody changed as
+            it is, and only replace defaults.
         """
+        untouched = self._untouched_plan_durations()
         tasks = self.env['project.task'].search([
             ('project_id', '=', self.id),
             ('date_start', '!=', False),
@@ -504,13 +566,16 @@ class Project(models.Model):
                 vals['plan_offset'] = offset
 
             # Compute plan_duration (working hours)
-            if task.date_end:
+            if task.date_end and not (keep_typed_hours and task.plan_duration not in untouched):
                 if use_cal:
                     # Reuse server-computed working_duration field
                     duration = task.working_duration or 0
                 else:
                     duration = (task.date_end - task.date_start).total_seconds() / 3600.0
-                if abs(duration - (task.plan_duration or 0)) > 0.01:
+                # A bar lying entirely outside working time counts 0 hours; that
+                # is not a duration, so the planned one stays.
+                outside_work = not duration and task.date_end > task.date_start
+                if not outside_work and abs(duration - (task.plan_duration or 0)) > 0.01:
                     vals['plan_duration'] = duration
 
             if vals:

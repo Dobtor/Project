@@ -597,7 +597,9 @@ class ProjectTaskNativeScheduler(models.Model):
             if not date_start:
                 # Already dated: schedule from where the chart starts instead of
                 # dragging the whole project to today.
-                date_start = project._first_task_date() or fields.Datetime.now()
+                first_task_date = project._first_task_date()
+                date_start = (first_task_date if not project._is_planning_project(first_task_date)
+                              else fields.Datetime.now())
                 pvals['schedule_start'] = date_start
             pvals['schedule_end'] = date_end = None
             project.write(pvals)

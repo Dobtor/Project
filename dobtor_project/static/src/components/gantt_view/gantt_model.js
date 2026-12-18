@@ -1556,10 +1556,11 @@ export class GanttModel extends Model {
     _setGroupTimeline(group, meta, span) {
         const local = realDateSpan(group.records);
         group._isPlanningMode = isPlanningProject(
-            meta?.schedule_start, span?.start, group.records);
-        // Display only: never written back to the project.
-        group._firstTaskDate = span?.start || local.start;
-        group._lastTaskDate = span?.end || local.end;
+            meta?.schedule_start, span?.start, group.records, span?.planning);
+        // Display only: never written back to the project. A plan has no dates to
+        // show, even when one of its tasks does.
+        group._firstTaskDate = group._isPlanningMode ? null : span?.start || local.start;
+        group._lastTaskDate = group._isPlanningMode ? null : span?.end || local.end;
     }
 
     /** Apply the chart's timeline to freshly processed rows. */
@@ -1571,26 +1572,21 @@ export class GanttModel extends Model {
     }
 
     /**
-     * Earliest / latest task date of the projects without a schedule_start, over
-     * ALL their tasks: the loaded rows may be filtered or limited.
-     * @returns {Map<number, {start, end}>}
+     * Mode and earliest / latest task date of the projects without a
+     * schedule_start, over ALL their tasks: the loaded rows may be filtered.
+     * @returns {Map<number, {planning, start, end}>}
      */
     async _loadTaskDateSpans(groupIds) {
         const spans = new Map();
         if (!groupIds.length) return spans;
-        const groupField = this.archInfo.mainGroupIdName || "project_id";
-        const startField = this.archInfo.dateStart || "date_start";
-        const stopField = this.archInfo.dateStop || "date_end";
-        const rows = await this.orm.readGroup(
-            this.resModel,
-            [[groupField, "in", groupIds],
-             "|", [startField, "!=", false], [stopField, "!=", false]],
-            [`${startField}:min`, `${stopField}:max`],
-            [groupField]);
-        for (const row of rows) {
-            const start = GanttModel.parseOdooDate(row[startField]);
-            const end = GanttModel.parseOdooDate(row[stopField]);
-            spans.set(row[groupField][0], { start: start || end, end: end || start });
+        const timelines = await this.orm.call(
+            this.archInfo.mainGroupModel, "get_gantt_timeline", [groupIds]);
+        for (const [id, timeline] of Object.entries(timelines)) {
+            spans.set(Number(id), {
+                planning: timeline.planning,
+                start: GanttModel.parseOdooDate(timeline.start),
+                end: GanttModel.parseOdooDate(timeline.end),
+            });
         }
         return spans;
     }

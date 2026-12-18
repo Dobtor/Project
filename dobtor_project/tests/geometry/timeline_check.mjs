@@ -21,7 +21,20 @@ const virtual = (offset = 0) => ({
     _dateStart: T0 + offset, _dateEnd: T0 + offset + 8,
 });
 
-// No schedule_start: planning only while nothing is dated.
+// The server's answer (project._is_planning_project) wins over the loaded rows.
+assert.equal(isPlanningProject(false, 5, [dated(5, 6), virtual(16)], true), true);
+assert.equal(isPlanningProject(false, 5, [dated(5, 6), virtual(16)], false), false);
+assert.equal(isPlanningProject("2026-01-01", 5, [virtual(16)], true), false);
+
+// One date among planned tasks does not take the others' bars away ...
+const planned = (offset) => ({ ...virtual(offset), _planOffset: offset });
+assert.equal(isPlanningProject(false, null, [planned(16), dated(5, 6)]), true);
+// ... but an undated task nobody placed is not a plan.
+assert.equal(isPlanningProject(false, null, [planned(0), dated(5, 6)]), false);
+// A dated task keeps the offset it once had; that is not a plan either.
+assert.equal(isPlanningProject(false, null, [{ ...dated(5, 6), _planOffset: 16 }]), false);
+
+// No schedule_start and no plan: planning only while nothing is dated.
 assert.equal(isPlanningProject(false, null, [virtual(), virtual(8)]), true);
 assert.equal(isPlanningProject(false, null, []), true);
 assert.equal(isPlanningProject(false, null, [virtual(), virtual(), dated(5, 6)]), false);

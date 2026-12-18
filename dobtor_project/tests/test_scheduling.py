@@ -253,6 +253,70 @@ class TestPlanningMode(SchedulingCase):
         rows = report._get_report_values(self.plan_project.ids)["rows_data"]
         self.assertIn("T+", str(rows))
 
+    def test_one_date_does_not_end_planning_mode(self):
+        """The other planned tasks would all lose their bars."""
+        a, b = self._p("A", 0), self._p("B", 16)
+        self.assertTrue(self.plan_project._is_planning_project())
+        a.write({"date_start": d(3, 8), "date_end": d(3, 17)})
+        self.assertTrue(self.plan_project._is_planning_project())
+        info = self.env["project.project"].get_gantt_timeline(self.plan_project.ids)
+        self.assertTrue(info[self.plan_project.id]["planning"])
+        rows = self.env["report.dobtor_project.gantt_report"]._get_report_values(self.plan_project.ids)["rows_data"]
+        self.assertIn("T+", str(rows), "the PDF follows the chart")
+        b.write({"date_start": d(4, 8), "date_end": d(4, 17)})
+        self.assertFalse(self.plan_project._is_planning_project(), "nothing planned is left undated")
+
+    def test_what_counts_as_planned(self):
+        """Every task has a plan_duration, so only a changed one says anything."""
+        project, _a, _b = self._dated_project()
+        default = project.task_default_duration
+        self._task("new", project=project, hours=default, schedule_mode="manual")
+        self._task("rpc", project=project, hours=24.0, schedule_mode="manual")
+        self.assertFalse(project._is_planning_project(), "undated, but nobody planned it")
+        info = self.env["project.project"].get_gantt_timeline(project.ids)[project.id]
+        self.assertEqual((info["planning"], info["start"], info["end"]),
+                         (False, "2026-11-03 08:00:00", "2026-11-04 17:00:00"))
+        planned = self._task("hours", project=project, hours=13.0, schedule_mode="manual")
+        self.assertTrue(project._is_planning_project(), "somebody typed its hours")
+        planned.write({"plan_duration": default, "plan_offset": 4.0})
+        self.assertTrue(project._is_planning_project(), "somebody placed it")
+        project.schedule_start = d(2)
+        self.assertFalse(project._is_planning_project(), "scheduled projects are on the calendar")
+
+    def test_clearing_dates_keeps_an_existing_plan(self):
+        project = self._project("Keep", schedule_start=False)
+        saturday = d(7, 9)
+        a = self._task("A", saturday, d(7, 12), project=project, hours=16.0, schedule_mode="manual", plan_offset=24.0)
+        b = self._task("B", project=project, hours=8.0, schedule_mode="manual", plan_offset=40.0)
+        project.action_clear_schedule_dates()
+        self.assertFalse(a.date_start or a.date_end)
+        self.assertEqual((a.plan_offset, a.plan_duration), (24.0, 16.0))
+        self.assertEqual((b.plan_offset, b.plan_duration), (40.0, 8.0))
+
+    def test_clearing_all_dated_tasks_keeps_an_existing_plan(self):
+        project = self._project("Keep all", schedule_start=False)
+        a = self._task("A", d(3, 8), d(3, 17), project=project, hours=8.0, schedule_mode="manual")
+        b = self._task("B", d(4, 8), d(4, 17), project=project, hours=12.0, schedule_mode="manual", plan_offset=30.0)
+        self.assertFalse(project._is_planning_project())
+        project.action_clear_schedule_dates()
+        self.assertEqual((a.plan_offset, a.plan_duration, b.plan_offset, b.plan_duration), (0.0, 8.0, 30.0, 12.0))
+
+    def test_clearing_dates_outside_working_hours_keeps_the_hours(self):
+        """Also when the project was scheduled: a Saturday bar has 0 working hours."""
+        for start in (False, d(2, 0)):
+            project = self._project("Weekend %s" % bool(start), schedule_start=start)
+            task = self._task("S", d(7, 9), d(7, 12), project=project, hours=16.0, schedule_mode="manual")
+            project.action_clear_schedule_dates()
+            self.assertEqual(task.plan_duration, 16.0)
+            self.assertFalse(task.date_start)
+
+    def test_scheduling_a_planning_project_with_one_date_starts_now(self):
+        a, b = self._p("A", 0), self._p("B", 16)
+        a.write({"date_start": d(3, 8), "date_end": d(3, 17)})
+        self.env["project.task"].scheduler_plan(self.plan_project.id)
+        self.assertNotEqual(self.plan_project.schedule_start, d(3, 8), "as before: one date is not the project start")
+        self.assertTrue(b.exists())
+
     def test_planning_tasks_have_no_dates(self):
         t = self._p("A", 0)
         self.assertFalse(t.date_start)
