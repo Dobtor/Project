@@ -455,7 +455,7 @@ class ProjectTaskNative(models.Model):
     def _onchange_project(self):
         if hasattr(super(), '_onchange_project'):
             if self._origin.id:
-                if self.env['project.task.predecessor'].search(
+                if self.env['project.task.predecessor'].sudo().search(
                         ['|', ('task_id', '=', self._origin.id), ('parent_task_id', '=', self._origin.id)], limit=1):
                     raise UserError(_(
                         '無法變更任務的專案。\n請先刪除前置關聯。'))
@@ -522,9 +522,12 @@ class ProjectTaskNative(models.Model):
 
     def is_blocked_by_dependences(self):
         """Override native method to check predecessor-based blocking."""
+        # sudo search, not the one2many: hidden blockers count, and must not end
+        # up in the cache of the user's own predecessor_ids.
         return any(
-            pred.enable_blocking and pred.parent_task_id.state not in CLOSED_STATES
-            for pred in self.predecessor_ids
+            pred.parent_task_id.state not in CLOSED_STATES
+            for pred in self.env['project.task.predecessor'].sudo().search(
+                [('task_id', 'in', self.ids), ('enable_blocking', '=', True)])
         )
 
     def action_dependent_tasks(self):
@@ -1275,6 +1278,12 @@ class ProjectTaskNative(models.Model):
         if self.search([('parent_id', 'in', self.ids)], limit=1):
             raise UserError(_(
                 '無法刪除父任務。\n請先刪除子任務。'))
+        self.check_access('unlink')
+        # Drop the links through the ORM first: a database cascade would leave
+        # the successors "waiting" for a task that no longer exists. sudo: a
+        # link may reach a task this user cannot read.
+        self.env['project.task.predecessor'].sudo().search([
+            '|', ('task_id', 'in', self.ids), ('parent_task_id', 'in', self.ids)]).unlink()
         return super().unlink()
 
     # Note: _check_subtask_level removed - empty constraint served no purpose

@@ -30,7 +30,9 @@ class ProjectTaskNativeCascade(models.Model):
         project_ids = self.mapped('project_id').ids
         if not project_ids:
             return {}
-        Pred = self.env['project.task.predecessor']
+        # sudo: a successor the user cannot read must still stop the move (the
+        # engine then reads it as the user and fails), not be skipped silently.
+        Pred = self.env['project.task.predecessor'].sudo()
         preds = Pred.search([('parent_task_id.project_id', 'in', project_ids)])
         ids_by_parent = {}
         for pred in preds:
@@ -563,7 +565,7 @@ class ProjectTaskNativeCascade(models.Model):
             is_planning = self._is_planning_mode(current)
 
             for pred in all_preds:
-                target = pred.task_id
+                target = pred.task_id.with_env(self.env)
                 if not target:
                     continue
                 dep_type = pred.type

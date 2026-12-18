@@ -27,6 +27,39 @@
             ]</field>
         </record>
 
+        <!-- A link shows both task names, so both tasks must be readable. Same
+             conditions as the native project.task rules (project.task_visibility_rule
+             and project.project_manager_all_project_tasks_rule). Portal users
+             have no access to this model. -->
+        <record id="project_task_predecessor_visibility_rule" model="ir.rule">
+            <field name="name">Project Task Predecessor: both tasks visible</field>
+            <field name="model_id" ref="model_project_task_predecessor"/>
+            <field name="domain_force">['&amp;',
+                '|',
+                    '&amp;', ('task_id.project_id', '!=', False),
+                        '|', ('task_id.project_id.privacy_visibility', '!=', 'followers'),
+                             ('task_id.project_id.message_partner_ids', 'in', [user.partner_id.id]),
+                    '|', ('task_id.message_partner_ids', 'in', [user.partner_id.id]),
+                         ('task_id.user_ids', 'in', user.id),
+                '|',
+                    '&amp;', ('parent_task_id.project_id', '!=', False),
+                        '|', ('parent_task_id.project_id.privacy_visibility', '!=', 'followers'),
+                             ('parent_task_id.project_id.message_partner_ids', 'in', [user.partner_id.id]),
+                    '|', ('parent_task_id.message_partner_ids', 'in', [user.partner_id.id]),
+                         ('parent_task_id.user_ids', 'in', user.id),
+            ]</field>
+            <field name="groups" eval="[(4, ref('base.group_user'))]"/>
+        </record>
+        <record id="project_task_predecessor_manager_rule" model="ir.rule">
+            <field name="name">Project Task Predecessor: project manager sees all project tasks</field>
+            <field name="model_id" ref="model_project_task_predecessor"/>
+            <field name="domain_force">['&amp;',
+                '|', ('task_id.project_id', '!=', False), ('task_id.user_ids', 'in', user.id),
+                '|', ('parent_task_id.project_id', '!=', False), ('parent_task_id.user_ids', 'in', user.id),
+            ]</field>
+            <field name="groups" eval="[(4, ref('project.group_project_manager'))]"/>
+        </record>
+
         <!-- Project Task Detail Plan: Multi-company rule -->
         <record id="project_task_detail_plan_multi_company_rule" model="ir.rule">
             <field name="name">Project Task Detail Plan: Multi-company</field>

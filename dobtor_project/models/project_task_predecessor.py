@@ -19,7 +19,7 @@ class ProjectTaskPredecessor(models.Model):
         'project.task',
         string='前置任務',
         required=True,
-        ondelete='restrict',
+        ondelete='cascade',
         index=True,
         domain="[('project_id','=', parent.project_id)]"
     )
@@ -81,7 +81,8 @@ class ProjectTaskPredecessor(models.Model):
     @api.constrains('task_id', 'parent_task_id')
     def _check_circular_dependency(self):
         """Detect circular dependencies using BFS traversal."""
-        Predecessor = self.env['project.task.predecessor']
+        # sudo: a cycle through links the user cannot read is still a cycle
+        Predecessor = self.env['project.task.predecessor'].sudo()
         # Pre-load predecessors per project once to avoid repeated searches
         project_succ_maps = {}
         for rec in self:
@@ -180,7 +181,8 @@ class ProjectTaskPredecessor(models.Model):
         if not task_ids:
             return
         for task in task_ids:
-            blocking_parent_ids = self.search([
+            # sudo: links the user cannot read must stay in depend_on_ids
+            blocking_parent_ids = self.sudo().search([
                 ('task_id', '=', task.id),
                 ('enable_blocking', '=', True),
             ]).mapped('parent_task_id').ids
@@ -205,7 +207,7 @@ class ProjectTaskPredecessor(models.Model):
                 task = Task.browse(task_id).exists()
                 if not task:
                     continue
-                blocking_parent_ids = self.search([
+                blocking_parent_ids = self.sudo().search([
                     ('task_id', '=', task_id),
                     ('enable_blocking', '=', True),
                 ]).mapped('parent_task_id').ids
