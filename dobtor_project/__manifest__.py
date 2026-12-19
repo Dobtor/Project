@@ -28,7 +28,7 @@ Migrated from Odoo 12 modules:
 - project_native_report
     """,
     "category": "Project",
-    "version": "18.0.1.5.0",
+    "version": "18.0.1.5.1",
     "author": "Dobtor S.I.",
     "license": "OPL-1",
     "website": "https://www.dobtor.com",

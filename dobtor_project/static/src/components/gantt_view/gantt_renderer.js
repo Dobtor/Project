@@ -2143,7 +2143,7 @@ export class GanttRenderer extends Component {
             await this.props.onReload();
         } catch (error) {
             this.notification.add(
-                _t("狀態更新失敗"),
+                error?.data?.message || _t("狀態更新失敗"),
                 { type: "danger" },
             );
         }
